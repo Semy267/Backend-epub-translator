@@ -9,8 +9,16 @@ import app.models  # noqa: F401
 
 config = context.config
 
-if settings.DATABASE_SYNC_URL:
-    config.set_main_option("sqlalchemy.url", settings.DATABASE_SYNC_URL)
+sync_url = settings.DATABASE_SYNC_URL or settings.DATABASE_URL
+if sync_url.startswith("postgres://"):
+    sync_url = sync_url.replace("postgres://", "postgresql+psycopg2://", 1)
+elif sync_url.startswith("postgresql://") and not sync_url.startswith("postgresql+"):
+    sync_url = sync_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+elif sync_url.startswith("postgresql+asyncpg://"):
+    sync_url = sync_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+
+if sync_url:
+    config.set_main_option("sqlalchemy.url", sync_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
