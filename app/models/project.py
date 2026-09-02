@@ -1,0 +1,61 @@
+import uuid
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+from sqlalchemy import JSON, Boolean, String, Text, DateTime
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.models.base import Base
+
+if TYPE_CHECKING:
+    from app.models.chapter import Chapter
+    from app.models.translation_job import TranslationJob
+    from app.models.glossary_entry import GlossaryEntry
+    from app.models.translation_chunk import TranslationChunk
+    from app.models.translation_memory import TranslationMemory
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_language: Mapped[str] = mapped_column(String(50), default="English", nullable=False)
+    target_language: Mapped[str] = mapped_column(String(50), default="Indonesian", nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="DRAFT", nullable=False)
+    submit_kind: Mapped[str] = mapped_column(String(50), default="REPLACE", nullable=False)
+    custom_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    original_filename: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    output_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cache_dir_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    epub_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    global_tm_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    chapters: Mapped[list["Chapter"]] = relationship(
+        "Chapter", back_populates="project", cascade="all, delete-orphan"
+    )
+    jobs: Mapped[list["TranslationJob"]] = relationship(
+        "TranslationJob", back_populates="project", cascade="all, delete-orphan"
+    )
+    glossary_entries: Mapped[list["GlossaryEntry"]] = relationship(
+        "GlossaryEntry", back_populates="project", cascade="all, delete-orphan"
+    )
+    chunks: Mapped[list["TranslationChunk"]] = relationship(
+        "TranslationChunk", back_populates="project", cascade="all, delete-orphan"
+    )
+    translation_memories: Mapped[list["TranslationMemory"]] = relationship(
+        "TranslationMemory", back_populates="project", cascade="all, delete-orphan"
+    )

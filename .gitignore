@@ -1,0 +1,43 @@
+# Environment & Secrets (CRITICAL: NEVER COMMIT REAL SECRETS)
+.env
+.env.*
+.env.local
+.env.development
+.env.production
+!.env.example
+
+# Local SQLite & Database files
+*.db
+*.sqlite
+*.sqlite3
+epub_translator.db
+
+# Storage & Logs
+storage/
+storage/*
+.logs/
+*.log
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual Environments
+.venv/
+env/
+venv/
+ENV/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+*.swp

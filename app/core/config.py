@@ -1,0 +1,67 @@
+from pathlib import Path
+from pydantic import BaseModel
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ModelPricing(BaseModel):
+    input_per_million: float
+    cached_input_per_million: float
+    output_per_million: float
+
+
+# Populate pricing by verifying against provider's official documentation
+MODEL_PRICING: dict[str, ModelPricing] = {
+    "gemini-3.6-flash": ModelPricing(
+        input_per_million=0.075,
+        cached_input_per_million=0.01875,
+        output_per_million=0.30,
+    ),
+}
+
+
+def estimate_cost(
+    input_tokens: int,
+    cached_input_tokens: int,
+    output_tokens: int,
+    model: str,
+) -> float | None:
+    pricing = MODEL_PRICING.get(model)
+    if not pricing:
+        return None
+    uncached_input = max(0, input_tokens - cached_input_tokens)
+    return (
+        uncached_input / 1_000_000 * pricing.input_per_million
+        + cached_input_tokens / 1_000_000 * pricing.cached_input_per_million
+        + output_tokens / 1_000_000 * pricing.output_per_million
+    )
+
+
+class Settings(BaseSettings):
+    DATABASE_URL: str = "sqlite+aiosqlite:///./epub_translator.db"
+    DATABASE_SYNC_URL: str = "sqlite:///./epub_translator.db"
+    REDIS_URL: str = "redis://localhost:6379/0"
+
+    LLM_PROVIDER: str = "gemini"
+
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.6-flash"
+
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_MODEL: str = "qwen/qwen2.5-72b-instruct"
+    NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+
+    STORAGE_PATH: str = "./storage"
+    MAX_FILE_SIZE_MB: int = 100
+
+    TRANSLATION_CONCURRENCY: int = 2
+    TRANSLATION_MAX_RETRIES: int = 5
+    TRANSLATION_MAX_GROUP_TOKENS: int = 2000
+
+    model_config = SettingsConfigDict(
+        env_file=str(Path(__file__).resolve().parent.parent.parent / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+settings = Settings()

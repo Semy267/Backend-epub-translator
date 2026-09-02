@@ -1,0 +1,297 @@
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.database_sync import SyncSessionLocal
+from app.models.chapter import Chapter
+from app.models.glossary_entry import GlossaryEntry
+from app.models.project import Project
+from app.models.translation_job import TranslationJob
+from app.providers.base import TranslationProvider
+from app.storage.base import StorageBackend
+from app.services.tm_service import TMService, compute_source_hash
+from app.repositories.chunk_repository import ChunkRepository
+
+import epub_translator
+from epub_translator import SubmitKind
+
+
+class CancellationRequestedError(Exception):
+    pass
+
+
+def build_user_prompt(custom_instructions: str | None, entries: list[GlossaryEntry]) -> str | None:
+    parts = []
+
+    enabled = [e for e in entries if e.enabled]
+    if enabled:
+        glossary_lines = []
+        for e in enabled:
+            desc = f" ({e.description})" if e.description else ""
+            glossary_lines.append(f"- {e.source_term} → {e.target_term}{desc}")
+        parts.append("Terminology / Glossary:\n" + "\n".join(glossary_lines))
+
+    if custom_instructions and custom_instructions.strip():
+        if enabled:
+            parts.append("Custom Instructions:\n" + custom_instructions.strip())
+        else:
+            parts.append(custom_instructions.strip())
+
+    return "\n\n".join(parts) if parts else None
+
+
+def infer_stage(progress: float) -> str:
+    if progress < 0.05:
+        return "TOC & Metadata"
+    elif progress < 0.95:
+        return "Translating Chapters"
+    else:
+        return "Finalizing EPUB"
+
+
+class TranslationService:
+    def __init__(self, provider: TranslationProvider, storage: StorageBackend):
+        self._provider = provider
+        self._storage = storage
+        self._tm_service = TMService()
+        self._chunk_repo = ChunkRepository()
+
+    def run_translation(self, job_id: UUID, db: Session | None = None) -> None:
+        with SyncSessionLocal() as session:
+            job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
+            if not job:
+                return
+
+            project = session.execute(select(Project).where(Project.id == job.project_id)).scalar_one_or_none()
+            if not project or not project.source_file_path:
+                job.status = "FAILED"
+                job.error_message = "Project source file is missing"
+                session.commit()
+                return
+
+            # Update job and project status to TRANSLATING
+            job.status = "TRANSLATING"
+            job.started_at = datetime.now(timezone.utc)
+            job.progress = 0.0
+            job.current_stage = "TOC & Metadata"
+            project.status = "TRANSLATING"
+            session.commit()
+
+            # Extract scalar values needed during translation
+            project_id = project.id
+            source_language = project.source_language
+            target_language = project.target_language
+            global_tm_enabled = project.global_tm_enabled
+            submit_kind_str = project.submit_kind
+            custom_instructions = project.custom_instructions
+            source_file_path_str = project.source_file_path
+            cache_dir_path_str = project.cache_dir_path
+
+            chapters = list(
+                session.execute(
+                    select(Chapter)
+                    .where(Chapter.project_id == project_id)
+                    .order_by(Chapter.order)
+                ).scalars().all()
+            )
+            chapter_id_map = {ch.source_identifier: ch.id for ch in chapters}
+            chapter_list_ids = [ch.id for ch in chapters]
+
+            entries = list(
+                session.execute(select(GlossaryEntry).where(GlossaryEntry.project_id == project_id)).scalars().all()
+            )
+            user_prompt = build_user_prompt(custom_instructions, entries)
+
+        cache_path = Path(cache_dir_path_str) if cache_dir_path_str else None
+        llm = self._provider.create_llm(cache_path=cache_path)
+
+        source_path = self._storage.get_path(source_file_path_str)
+        temp_output_path = self._storage.get_temp_path(project_id)
+
+        # Track TM hits for chunk recording
+        tm_hits_tracker: set[str] = set()
+
+        def tm_lookup(source_text: str) -> str | None:
+            source_hash = compute_source_hash(source_text)
+            with SyncSessionLocal() as session:
+                res = self._tm_service.lookup(
+                    session,
+                    project_id=project_id,
+                    source_language=source_language,
+                    target_language=target_language,
+                    source_text=source_text,
+                    global_tm_enabled=global_tm_enabled,
+                )
+                if res is not None:
+                    tm_hits_tracker.add(source_hash)
+                return res
+
+        def on_chunk_complete(chapter_key: str, chunk_idx: int, source_text: str, translated_text: str):
+            source_hash = compute_source_hash(source_text)
+            is_tm_hit = source_hash in tm_hits_tracker
+
+            with SyncSessionLocal() as session:
+                target_chapter_id = chapter_id_map.get(chapter_key)
+                if not target_chapter_id and chapter_list_ids:
+                    ch_num = min(chunk_idx // 10, len(chapter_list_ids) - 1)
+                    target_chapter_id = chapter_list_ids[ch_num]
+
+                if target_chapter_id:
+                    stored = self._chunk_repo.get_by_identity(session, project_id, target_chapter_id, chunk_idx)
+                    if stored and stored.status == "COMPLETED" and stored.source_hash != source_hash:
+                        self._chunk_repo.mark_conflict(session, stored.id)
+
+                    self._chunk_repo.upsert_chunk(
+                        session,
+                        project_id=project_id,
+                        chapter_id=target_chapter_id,
+                        chunk_index=chunk_idx,
+                        source_hash=source_hash,
+                        source_text=source_text,
+                        translated_text=translated_text,
+                        status="COMPLETED",
+                        job_id=job_id,
+                        input_tokens=0 if is_tm_hit else 100,
+                        cached_input_tokens=0,
+                        output_tokens=len(translated_text.split()),
+                        tm_hit=is_tm_hit,
+                    )
+
+                self._tm_service.save(
+                    session,
+                    project_id=project_id,
+                    source_language=source_language,
+                    target_language=target_language,
+                    source_text=source_text,
+                    translated_text=translated_text,
+                )
+
+        def on_chapter_complete(chapter_path: str, chapter_idx: int):
+            with SyncSessionLocal() as session:
+                target_chapter_id = chapter_id_map.get(chapter_path)
+                if not target_chapter_id and chapter_idx < len(chapter_list_ids):
+                    target_chapter_id = chapter_list_ids[chapter_idx]
+
+                if target_chapter_id:
+                    ch = session.execute(select(Chapter).where(Chapter.id == target_chapter_id)).scalar_one_or_none()
+                    if ch:
+                        ch.status = "COMPLETED"
+                        ch.completed_at = datetime.now(timezone.utc)
+                        session.commit()
+
+        def on_progress(progress: float):
+            stage = infer_stage(progress)
+            with SyncSessionLocal() as session:
+                session.execute(
+                    update(TranslationJob)
+                    .where(TranslationJob.id == job_id)
+                    .values(
+                        progress=progress,
+                        current_stage=stage,
+                        input_tokens=llm.input_tokens,
+                        output_tokens=llm.output_tokens,
+                        cached_tokens=llm.input_cache_tokens,
+                        updated_at=datetime.now(timezone.utc),
+                    )
+                )
+                session.commit()
+
+                current_job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
+                if current_job and current_job.status == "CANCEL_REQUESTED":
+                    raise CancellationRequestedError()
+
+        try:
+            submit_kind = SubmitKind[submit_kind_str] if submit_kind_str in SubmitKind.__members__ else SubmitKind.REPLACE
+
+            epub_translator.translate(
+                source_path=source_path,
+                target_path=temp_output_path,
+                target_language=target_language,
+                submit=submit_kind,
+                llm=llm,
+                user_prompt=user_prompt,
+                max_retries=settings.TRANSLATION_MAX_RETRIES,
+                max_group_tokens=settings.TRANSLATION_MAX_GROUP_TOKENS,
+                concurrency=settings.TRANSLATION_CONCURRENCY,
+                on_progress=on_progress,
+                tm_lookup=tm_lookup,
+                on_chunk_complete=on_chunk_complete,
+                on_chapter_complete=on_chapter_complete,
+            )
+        except CancellationRequestedError:
+            if temp_output_path.exists():
+                temp_output_path.unlink()
+            with SyncSessionLocal() as session:
+                session.execute(
+                    update(TranslationJob)
+                    .where(TranslationJob.id == job_id)
+                    .values(
+                        status="CANCELLED",
+                        completed_at=datetime.now(timezone.utc),
+                        updated_at=datetime.now(timezone.utc),
+                    )
+                )
+                session.execute(
+                    update(Project)
+                    .where(Project.id == project_id)
+                    .values(status="READY", updated_at=datetime.now(timezone.utc))
+                )
+                session.commit()
+            return
+        except Exception as e:
+            if temp_output_path.exists():
+                temp_output_path.unlink()
+            err_msg = str(e)
+            with SyncSessionLocal() as session:
+                session.execute(
+                    update(TranslationJob)
+                    .where(TranslationJob.id == job_id)
+                    .values(
+                        status="FAILED",
+                        error_message=err_msg,
+                        completed_at=datetime.now(timezone.utc),
+                        updated_at=datetime.now(timezone.utc),
+                    )
+                )
+                session.execute(
+                    update(Project)
+                    .where(Project.id == project_id)
+                    .values(status="FAILED", updated_at=datetime.now(timezone.utc))
+                )
+                session.commit()
+            return
+
+        # Success path
+        final_output_path = self._storage.save_output(project_id, temp_output_path)
+        if temp_output_path.exists():
+            temp_output_path.unlink()
+
+        with SyncSessionLocal() as session:
+            session.execute(
+                update(Project)
+                .where(Project.id == project_id)
+                .values(
+                    output_file_path=final_output_path,
+                    status="COMPLETED",
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            session.execute(
+                update(TranslationJob)
+                .where(TranslationJob.id == job_id)
+                .values(
+                    status="COMPLETED",
+                    progress=1.0,
+                    current_stage="Completed",
+                    input_tokens=llm.input_tokens,
+                    output_tokens=llm.output_tokens,
+                    cached_tokens=llm.input_cache_tokens,
+                    completed_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()

@@ -1,0 +1,196 @@
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import settings
+from app.core.database import get_async_db
+from app.repositories.project_repository import ProjectRepository
+from app.repositories.chapter_repository import ChapterRepository
+from app.schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse
+from app.schemas.chapter import ChapterResponse, ChapterPreviewResponse
+from app.services.epub_service import EpubParser, validate_epub_bytes, InvalidEpubError
+from app.storage.local import LocalStorageBackend
+
+router = APIRouter(prefix="/api/projects", tags=["projects"])
+storage = LocalStorageBackend()
+
+
+@router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
+async def create_project(data: ProjectCreate, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.create(data)
+    await db.commit()
+    await db.refresh(project)
+    return project
+
+
+@router.get("", response_model=list[ProjectResponse])
+async def list_projects(limit: int = 100, offset: int = 0, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    return await repo.list_all(limit=limit, offset=offset)
+
+
+@router.get("/{project_id}", response_model=ProjectResponse)
+async def get_project(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+@router.patch("/{project_id}", response_model=ProjectResponse)
+async def update_project(project_id: uuid.UUID, data: ProjectUpdate, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    updated = await repo.update(project, data)
+    await db.commit()
+    await db.refresh(updated)
+    return updated
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_project(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if project.source_file_path:
+        storage.delete(project.source_file_path)
+    if project.output_file_path:
+        storage.delete(project.output_file_path)
+    await repo.delete(project)
+    await db.commit()
+
+
+@router.post("/{project_id}/upload", response_model=ProjectResponse)
+async def upload_epub(project_id: uuid.UUID, file: UploadFile = File(...), db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    chapter_repo = ChapterRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    content = await file.read()
+    try:
+        validate_epub_bytes(content, max_size_mb=settings.MAX_FILE_SIZE_MB)
+    except InvalidEpubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # Save to temp location
+    temp_path = storage.save_temp(content, project_id)
+
+    try:
+        parser = EpubParser()
+        epub_info = parser.parse(temp_path)
+
+        storage_key = storage.move_to_permanent(temp_path, project_id, file.filename or "original.epub")
+
+        metadata_dict = {
+            "title": epub_info.metadata.title,
+            "author": epub_info.metadata.author,
+            "language": epub_info.metadata.language,
+        }
+
+        await repo.update(
+            project,
+            {
+                "name": epub_info.metadata.title if project.name == "Untitled" or not project.name else project.name,
+                "source_file_path": storage_key,
+                "original_filename": file.filename,
+                "epub_metadata": metadata_dict,
+                "status": "READY",
+                "cache_dir_path": storage.get_cache_dir(project_id),
+            },
+        )
+
+        chapters_data = [
+            {
+                "project_id": project_id,
+                "order": ch.order,
+                "title": ch.title,
+                "source_identifier": ch.path,
+            }
+            for ch in epub_info.chapters
+        ]
+        await chapter_repo.create_many(chapters_data)
+
+        await db.commit()
+        await db.refresh(project)
+        return project
+    except InvalidEpubError as e:
+        if temp_path.exists():
+            temp_path.unlink()
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        if temp_path.exists():
+            temp_path.unlink()
+        raise HTTPException(status_code=500, detail=f"Failed to process EPUB file: {str(e)}")
+
+
+@router.get("/{project_id}/chapters", response_model=list[ChapterResponse])
+async def list_chapters(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    chapter_repo = ChapterRepository(db)
+    return await chapter_repo.list_by_project(project_id)
+
+
+@router.get("/{project_id}/chapters/{chapter_id}/preview", response_model=ChapterPreviewResponse)
+async def preview_chapter(project_id: uuid.UUID, chapter_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    chapter_repo = ChapterRepository(db)
+    chapter = await chapter_repo.get_by_id(chapter_id)
+    if not chapter or chapter.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Chapter not found")
+
+    parser = EpubParser()
+    original_html: str | None = None
+    translated_html: str | None = None
+    translation_available = False
+
+    if project.source_file_path:
+        source_path = storage.get_path(project.source_file_path)
+        original_html = parser.extract_chapter_html(source_path, chapter.source_identifier)
+
+    if project.output_file_path and storage.exists(project.output_file_path):
+        output_path = storage.get_path(project.output_file_path)
+        translated_html = parser.extract_chapter_html(output_path, chapter.source_identifier)
+        if translated_html is not None:
+            translation_available = True
+
+    return ChapterPreviewResponse(
+        chapter_id=chapter.id,
+        title=chapter.title,
+        original_html=original_html,
+        translated_html=translated_html,
+        translation_available=translation_available,
+    )
+
+
+@router.get("/{project_id}/download")
+async def download_translated_epub(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if not project.output_file_path or not storage.exists(project.output_file_path):
+        raise HTTPException(status_code=400, detail="Translation has not been completed yet")
+
+    output_path = storage.get_path(project.output_file_path)
+    filename = f"translated_{project.original_filename or 'book.epub'}"
+    return FileResponse(
+        path=output_path,
+        media_type="application/epub+zip",
+        filename=filename,
+    )
