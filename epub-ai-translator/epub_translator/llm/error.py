@@ -25,7 +25,9 @@ def _is_openai_retry_error(err: Exception) -> bool:
         return True
     if isinstance(err, openai.APIStatusError) and getattr(err, "status_code", 0) >= 500:
         return True
-    if isinstance(err, openai.APIError) and ("EngineCore" in str(err) or "500" in str(err) or "503" in str(err)):
+    if isinstance(err, openai.APIError) and ("EngineCore" in str(err) or "Unexpected token" in str(err) or "expecting start token" in str(err) or "500" in str(err) or "503" in str(err)):
+        return True
+    if "Unexpected token" in str(err) or "expecting start token" in str(err):
         return True
     return False
 
