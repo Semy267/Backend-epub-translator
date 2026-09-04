@@ -144,6 +144,11 @@ class TranslationService:
                     ch_num = min(chunk_idx // 10, len(chapter_list_ids) - 1)
                     target_chapter_id = chapter_list_ids[ch_num]
 
+                from app.services.quality_checker import verify_chunk_integrity
+                quality_status, quality_issues = verify_chunk_integrity(source_text, translated_text)
+                chunk_status = "FAILED" if quality_status == "FAIL" else "COMPLETED"
+                failure_reason = "INTEGRITY_FAIL" if quality_status == "FAIL" else None
+
                 if target_chapter_id:
                     stored = self._chunk_repo.get_by_identity(session, project_id, target_chapter_id, chunk_idx)
                     if stored and stored.status == "COMPLETED" and stored.source_hash != source_hash:
@@ -156,23 +161,58 @@ class TranslationService:
                         chunk_index=chunk_idx,
                         source_hash=source_hash,
                         source_text=source_text,
-                        translated_text=translated_text,
-                        status="COMPLETED",
+                        translated_text=translated_text if chunk_status == "COMPLETED" else None,
+                        status=chunk_status,
                         job_id=job_id,
                         input_tokens=0 if is_tm_hit else 100,
                         cached_input_tokens=0,
                         output_tokens=len(translated_text.split()),
                         tm_hit=is_tm_hit,
+                        quality_status=quality_status,
+                        quality_issues=quality_issues,
+                        raw_response=translated_text,
+                        failure_reason=failure_reason,
                     )
 
-                self._tm_service.save(
-                    session,
-                    project_id=project_id,
-                    source_language=source_language,
-                    target_language=target_language,
-                    source_text=source_text,
-                    translated_text=translated_text,
-                )
+                if chunk_status == "COMPLETED":
+                    self._tm_service.save(
+                        session,
+                        project_id=project_id,
+                        source_language=source_language,
+                        target_language=target_language,
+                        source_text=source_text,
+                        translated_text=translated_text,
+                    )
+
+        def on_chunk_refused(chapter_key: str, chunk_idx: int, source_text: str, raw_response: str, reason: str):
+            """Rule 5: Refusal Safety — Never persist refusal text, mark as REFUSED."""
+            source_hash = compute_source_hash(source_text)
+            with SyncSessionLocal() as session:
+                target_chapter_id = chapter_id_map.get(chapter_key)
+                if not target_chapter_id and chapter_list_ids:
+                    ch_num = min(chunk_idx // 10, len(chapter_list_ids) - 1)
+                    target_chapter_id = chapter_list_ids[ch_num]
+
+                if target_chapter_id:
+                    self._chunk_repo.upsert_chunk(
+                        session,
+                        project_id=project_id,
+                        chapter_id=target_chapter_id,
+                        chunk_index=chunk_idx,
+                        source_hash=source_hash,
+                        source_text=source_text,
+                        translated_text=None,  # Do not store refusal as translated content
+                        status="REFUSED",
+                        job_id=job_id,
+                        input_tokens=100,
+                        cached_input_tokens=0,
+                        output_tokens=len(raw_response.split()),
+                        tm_hit=False,
+                        quality_status="FAIL",
+                        quality_issues=[{"code": "MODEL_REFUSAL", "severity": "FAIL", "message": reason}],
+                        raw_response=raw_response,
+                        failure_reason="MODEL_REFUSAL",
+                    )
 
         def on_chapter_complete(chapter_path: str, chapter_idx: int):
             with SyncSessionLocal() as session:
@@ -224,7 +264,9 @@ class TranslationService:
                 on_progress=on_progress,
                 tm_lookup=tm_lookup,
                 on_chunk_complete=on_chunk_complete,
+                on_chunk_refused=on_chunk_refused,
                 on_chapter_complete=on_chapter_complete,
+                preserve_original_on_refusal=True,
             )
         except CancellationRequestedError:
             if temp_output_path.exists():

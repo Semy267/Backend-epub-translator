@@ -36,6 +36,8 @@ class XMLTranslator:
         tm_lookup: Callable[[str], str | None] | None = None,
         on_chunk_start: Callable[[str, int, str], None] | None = None,
         on_chunk_complete: Callable[[str, int, str, str], None] | None = None,
+        on_chunk_refused: Callable[[str, int, str, str, str], None] | None = None,
+        preserve_original_on_refusal: bool = True,
     ) -> None:
         self._translation_llm: LLM = translation_llm
         self._fill_llm: LLM = fill_llm
@@ -48,6 +50,8 @@ class XMLTranslator:
         self._tm_lookup = tm_lookup
         self._on_chunk_start = on_chunk_start
         self._on_chunk_complete = on_chunk_complete
+        self._on_chunk_refused = on_chunk_refused
+        self._preserve_original_on_refusal = preserve_original_on_refusal
         self._chunk_counter: dict[str, int] = {}
         self._stream_mapper: XMLStreamMapper = XMLStreamMapper(
             encoding=translation_llm.encoding,
@@ -145,7 +149,16 @@ class XMLTranslator:
         if translated_text is None:
             translated_text = self._translate_text(source_text)
 
-        if self._on_chunk_complete:
+        # Refusal check (Rule 5: Refusal Safety)
+        from epub_translator.translation.refusal import detect_refusal
+        is_refusal, refusal_reason = detect_refusal(source_text, translated_text)
+        if is_refusal:
+            raw_response = translated_text
+            if self._on_chunk_refused:
+                self._on_chunk_refused("global", chunk_idx, source_text, raw_response, refusal_reason or "MODEL_REFUSAL")
+            if self._preserve_original_on_refusal:
+                translated_text = source_text
+        elif self._on_chunk_complete:
             self._on_chunk_complete("global", chunk_idx, source_text, translated_text)
 
         self._request_and_submit(

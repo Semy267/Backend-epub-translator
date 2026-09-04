@@ -40,6 +40,12 @@ class TranslationChunk(Base):
     cached_input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     tm_hit: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    
+    # Phase 3.3 Integrity Gate & Refusal Safety
+    quality_status: Mapped[str] = mapped_column(String(50), default="PASS", nullable=False, index=True)
+    quality_issues: Mapped[list | dict | None] = mapped_column(Text, nullable=True)  # JSON-serializable issues
+    raw_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

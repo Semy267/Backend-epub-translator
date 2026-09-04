@@ -78,11 +78,18 @@ class ChunkRepository:
         cached_input_tokens: int = 0,
         output_tokens: int = 0,
         tm_hit: bool = False,
+        quality_status: str = "PASS",
+        quality_issues: list | dict | None = None,
+        raw_response: str | None = None,
+        failure_reason: str | None = None,
     ) -> TranslationChunk:
         """
         Idempotent chunk upsert.
-        Will never overwrite an already COMPLETED chunk.
+        Will never overwrite an already COMPLETED chunk unless explicitly retried.
         """
+        import json
+        issues_json = json.dumps(quality_issues) if isinstance(quality_issues, (list, dict)) else quality_issues
+
         stmt = insert(TranslationChunk).values(
             project_id=project_id,
             chapter_id=chapter_id,
@@ -96,7 +103,11 @@ class ChunkRepository:
             cached_input_tokens=cached_input_tokens,
             output_tokens=output_tokens,
             tm_hit=tm_hit,
-            lease_until=None if status == "COMPLETED" else datetime.now(timezone.utc) + timedelta(seconds=CHUNK_LEASE_SECONDS),
+            quality_status=quality_status,
+            quality_issues=issues_json,
+            raw_response=raw_response,
+            failure_reason=failure_reason,
+            lease_until=None if status in ("COMPLETED", "REFUSED") else datetime.now(timezone.utc) + timedelta(seconds=CHUNK_LEASE_SECONDS),
         )
 
         stmt = stmt.on_conflict_do_update(
@@ -111,7 +122,11 @@ class ChunkRepository:
                 "cached_input_tokens": stmt.excluded.cached_input_tokens,
                 "output_tokens": stmt.excluded.output_tokens,
                 "tm_hit": stmt.excluded.tm_hit,
-                "lease_until": None if status == "COMPLETED" else stmt.excluded.lease_until,
+                "quality_status": stmt.excluded.quality_status,
+                "quality_issues": stmt.excluded.quality_issues,
+                "raw_response": stmt.excluded.raw_response,
+                "failure_reason": stmt.excluded.failure_reason,
+                "lease_until": None if status in ("COMPLETED", "REFUSED") else stmt.excluded.lease_until,
                 "updated_at": datetime.now(timezone.utc),
             },
             where=(TranslationChunk.status != "COMPLETED"),

@@ -55,7 +55,9 @@ def translate(
     on_chapter_complete: Callable[[str, int], None] | None = None,
     on_chunk_start: Callable[[str, int, str], None] | None = None,
     on_chunk_complete: Callable[[str, int, str, str], None] | None = None,
+    on_chunk_refused: Callable[[str, int, str, str, str], None] | None = None,
     tm_lookup: Callable[[str], str | None] | None = None,
+    preserve_original_on_refusal: bool = True,
 ) -> None:
     translation_llm = translation_llm or llm
     fill_llm = fill_llm or llm
@@ -77,6 +79,8 @@ def translate(
         tm_lookup=tm_lookup,
         on_chunk_start=on_chunk_start,
         on_chunk_complete=on_chunk_complete,
+        on_chunk_refused=on_chunk_refused,
+        preserve_original_on_refusal=preserve_original_on_refusal,
     )
     with Zip(
         source_path=Path(source_path).resolve(),
