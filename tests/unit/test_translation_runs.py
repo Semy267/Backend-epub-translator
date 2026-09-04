@@ -147,3 +147,39 @@ def test_non_destructive_chunk_revision_archiving():
     assert rev.run_id == run_id
     assert chunk.translated_text == "Dia menghunus pedangnya."
     assert chunk.has_revisions is True
+
+
+def test_merge_retranslated_epub_chapters(tmp_path):
+    import zipfile
+    from app.services.translation_service import merge_retranslated_epub_chapters
+
+    base_zip_path = tmp_path / "base.epub"
+    new_zip_path = tmp_path / "new.epub"
+    out_zip_path = tmp_path / "out.epub"
+
+    # Base EPUB has Chapter 1 & Chapter 2 in older translation
+    with zipfile.ZipFile(base_zip_path, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("OEBPS/ch1.xhtml", "<html>Chapter 1 Old</html>")
+        z.writestr("OEBPS/ch2.xhtml", "<html>Chapter 2 Old</html>")
+
+    # New EPUB has newly re-translated Chapter 1
+    with zipfile.ZipFile(new_zip_path, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("OEBPS/ch1.xhtml", "<html>Chapter 1 Re-translated</html>")
+        z.writestr("OEBPS/ch2.xhtml", "<html>Chapter 2 Untranslated Source</html>")
+
+    # Merge only Chapter 1
+    merge_retranslated_epub_chapters(
+        base_epub_path=base_zip_path,
+        new_epub_path=new_zip_path,
+        merged_output_path=out_zip_path,
+        selected_chapter_paths={"OEBPS/ch1.xhtml"},
+    )
+
+    with zipfile.ZipFile(out_zip_path, "r") as z:
+        assert z.read("OEBPS/ch1.xhtml").decode("utf-8") == "<html>Chapter 1 Re-translated</html>"
+        # Chapter 2 must retain the old translation from base, not the un-translated one from new
+        assert z.read("OEBPS/ch2.xhtml").decode("utf-8") == "<html>Chapter 2 Old</html>"
+        assert z.read("mimetype").decode("utf-8") == "application/epub+zip"
+
