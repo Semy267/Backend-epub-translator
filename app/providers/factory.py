@@ -6,6 +6,10 @@ from app.providers.fallback import FallbackProvider
 from app.providers.gemini import GeminiProvider
 from app.providers.qwen_nvidia import QwenNvidiaProvider
 from app.providers.openai_provider import OpenAIProvider
+from app.providers.ollama_provider import OllamaProvider
+from app.providers.vllm_provider import VLLMProvider
+from app.providers.anthropic_provider import AnthropicProvider
+from app.providers.deepseek_provider import DeepSeekProvider
 
 if TYPE_CHECKING:
     from app.models.project import Project
@@ -21,6 +25,14 @@ def get_provider(
 
     if name in ["openai", "gpt"]:
         return OpenAIProvider(api_key=api_key, model=model, base_url=base_url)
+    elif name in ["ollama"]:
+        return OllamaProvider(api_key=api_key, model=model, base_url=base_url)
+    elif name in ["vllm"]:
+        return VLLMProvider(api_key=api_key, model=model, base_url=base_url)
+    elif name in ["anthropic", "claude"]:
+        return AnthropicProvider(api_key=api_key, model=model, base_url=base_url)
+    elif name in ["deepseek"]:
+        return DeepSeekProvider(api_key=api_key, model=model, base_url=base_url)
 
     gemini_available = bool(settings.GEMINI_API_KEY)
     nvidia_available = bool(settings.NVIDIA_API_KEY)
@@ -44,7 +56,7 @@ def get_provider(
             return GeminiProvider()
     else:
         raise ValueError(
-            f"Unsupported LLM provider: {name}. Choose 'openai', 'gemini', 'qwen_nvidia', or 'auto'."
+            f"Unsupported LLM provider: {name}. Choose 'openai', 'gemini', 'qwen_nvidia', 'ollama', 'vllm', 'anthropic', 'deepseek', or 'auto'."
         )
 
 
