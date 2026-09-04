@@ -27,37 +27,64 @@ def format_project_response(project) -> ProjectResponse:
     return resp
 
 
+from app.core.deps import get_current_user_optional
+from app.models.user import User
+
+
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
-async def create_project(data: ProjectCreate, db: AsyncSession = Depends(get_async_db)):
+async def create_project(
+    data: ProjectCreate,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = ProjectRepository(db)
-    project = await repo.create(data)
+    user_id = current_user.id if current_user else None
+    project = await repo.create(data, user_id=user_id)
     await db.commit()
     await db.refresh(project)
     return format_project_response(project)
 
 
 @router.get("", response_model=list[ProjectResponse])
-async def list_projects(limit: int = 100, offset: int = 0, db: AsyncSession = Depends(get_async_db)):
+async def list_projects(
+    limit: int = 100,
+    offset: int = 0,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = ProjectRepository(db)
-    projects = await repo.list_all(limit=limit, offset=offset)
+    user_id = current_user.id if current_user else None
+    projects = await repo.list_all(user_id=user_id, limit=limit, offset=offset)
     return [format_project_response(p) for p in projects]
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
-async def get_project(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def get_project(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    user_id = current_user.id if current_user else None
+    project = await repo.get_by_id(project_id, user_id=user_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     return format_project_response(project)
 
 
 @router.patch("/{project_id}", response_model=ProjectResponse)
-async def update_project(project_id: uuid.UUID, data: ProjectUpdate, db: AsyncSession = Depends(get_async_db)):
+async def update_project(
+    project_id: uuid.UUID,
+    data: ProjectUpdate,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    user_id = current_user.id if current_user else None
+    project = await repo.get_by_id(project_id, user_id=user_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+
     updated = await repo.update(project, data)
     await db.commit()
     await db.refresh(updated)
@@ -65,9 +92,14 @@ async def update_project(project_id: uuid.UUID, data: ProjectUpdate, db: AsyncSe
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_project(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def delete_project(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    user_id = current_user.id if current_user else None
+    project = await repo.get_by_id(project_id, user_id=user_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     if project.source_file_path:

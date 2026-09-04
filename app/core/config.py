@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     # Security & BYOK Encryption Key
     CREDENTIALS_ENCRYPTION_KEY: str = ""
 
+    # Authentication & JWT Configuration
+    JWT_SECRET_KEY: str = "change-this-jwt-secret-in-production-super-secret-key"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+
     STORAGE_PATH: str = "./storage"
     MAX_FILE_SIZE_MB: int = 100
 

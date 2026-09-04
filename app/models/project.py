@@ -1,11 +1,12 @@
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
-from sqlalchemy import JSON, Boolean, String, Text, DateTime
+from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
+    from app.models.user import User
     from app.models.chapter import Chapter
     from app.models.translation_job import TranslationJob
     from app.models.glossary_entry import GlossaryEntry
@@ -17,7 +18,9 @@ class Project(Base):
     __tablename__ = "projects"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_language: Mapped[str] = mapped_column(String(50), default="English", nullable=False)
@@ -50,6 +53,7 @@ class Project(Base):
         nullable=False,
     )
 
+    user: Mapped["User | None"] = relationship("User", back_populates="projects")
     chapters: Mapped[list["Chapter"]] = relationship(
         "Chapter", back_populates="project", cascade="all, delete-orphan"
     )

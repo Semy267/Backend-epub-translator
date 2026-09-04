@@ -9,9 +9,11 @@ from app.models.notification_outbox import NotificationOutbox
 from app.models.extraction_run import ExtractionRun
 from app.models.extracted_candidate_term import ExtractedCandidateTerm
 from app.models.chunk_revision import ChunkRevision
+from app.models.user import User
 
 __all__ = [
     "Base",
+    "User",
     "Project",
     "Chapter",
     "TranslationJob",
