@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from app.models.glossary_entry import GlossaryEntry
     from app.models.translation_chunk import TranslationChunk
     from app.models.translation_memory import TranslationMemory
+    from app.models.translation_run import TranslationRun
 
 
 class Project(Base):
@@ -69,3 +70,7 @@ class Project(Base):
     translation_memories: Mapped[list["TranslationMemory"]] = relationship(
         "TranslationMemory", back_populates="project", cascade="all, delete-orphan"
     )
+    runs: Mapped[list["TranslationRun"]] = relationship(
+        "TranslationRun", back_populates="project", cascade="all, delete-orphan"
+    )
+

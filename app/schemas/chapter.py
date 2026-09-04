@@ -9,9 +9,16 @@ class ChapterResponse(BaseModel):
     order: int
     title: str | None = None
     source_identifier: str
+    status: str = "PENDING"
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
 
 
 class ChapterPreviewResponse(BaseModel):

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from app.models.chapter import Chapter
     from app.models.translation_job import TranslationJob
     from app.models.chunk_revision import ChunkRevision
+    from app.models.translation_run import TranslationRun
 
 
 class TranslationChunk(Base):
@@ -28,6 +29,10 @@ class TranslationChunk(Base):
     job_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("translation_jobs.id", ondelete="SET NULL"), nullable=True
     )
+    translation_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("translation_runs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
 
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     source_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
@@ -66,6 +71,7 @@ class TranslationChunk(Base):
     project: Mapped["Project"] = relationship("Project", back_populates="chunks")
     chapter: Mapped["Chapter"] = relationship("Chapter", back_populates="chunks")
     job: Mapped["TranslationJob | None"] = relationship("TranslationJob")
+    run: Mapped["TranslationRun | None"] = relationship("TranslationRun", back_populates="chunks")
     revisions: Mapped[list["ChunkRevision"]] = relationship(
         "ChunkRevision", back_populates="chunk", cascade="all, delete-orphan", order_by="ChunkRevision.revision_number"
     )

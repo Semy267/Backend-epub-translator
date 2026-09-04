@@ -8,8 +8,15 @@ from app.repositories.project_repository import ProjectRepository
 from app.repositories.chapter_repository import ChapterRepository
 from app.schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse
 from app.schemas.chapter import ChapterResponse, ChapterPreviewResponse
+from app.schemas.run import (
+    RetranslateChaptersRequest,
+    RetryFailedChaptersRequest,
+    TranslationRunResponse,
+)
 from app.services.epub_service import EpubParser, validate_epub_bytes, InvalidEpubError
+from app.services.job_service import JobService
 from app.storage.local import LocalStorageBackend
+
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 storage = LocalStorageBackend()
@@ -260,3 +267,65 @@ async def recompile_project_epub(project_id: uuid.UUID, db: AsyncSession = Depen
 
     await db.refresh(project)
     return format_project_response(project)
+
+
+@router.post(
+    "/{project_id}/chapters/retranslate",
+    response_model=TranslationRunResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def retranslate_chapters(
+    project_id: uuid.UUID,
+    data: RetranslateChaptersRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    service = JobService(db)
+    user_id = current_user.id if current_user else None
+    return await service.enqueue_retranslate(project_id, data, user_id=user_id)
+
+
+@router.post(
+    "/{project_id}/chapters/retry-failed",
+    response_model=TranslationRunResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def retry_failed_chapters(
+    project_id: uuid.UUID,
+    data: RetryFailedChaptersRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    service = JobService(db)
+    user_id = current_user.id if current_user else None
+    return await service.enqueue_retry_failed(project_id, data, user_id=user_id)
+
+
+@router.post(
+    "/{project_id}/resume",
+    response_model=TranslationRunResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def resume_project_translation(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    service = JobService(db)
+    user_id = current_user.id if current_user else None
+    return await service.enqueue_resume(project_id, user_id=user_id)
+
+
+@router.get(
+    "/{project_id}/runs",
+    response_model=list[TranslationRunResponse],
+)
+async def list_project_runs(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    service = JobService(db)
+    user_id = current_user.id if current_user else None
+    return await service.get_project_runs(project_id, user_id=user_id)
+

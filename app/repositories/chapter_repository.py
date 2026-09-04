@@ -23,3 +23,27 @@ class ChapterRepository:
             select(Chapter).where(Chapter.project_id == project_id).order_by(Chapter.order.asc())
         )
         return list(result.scalars().all())
+
+    async def get_by_ids(self, project_id: uuid.UUID, chapter_ids: list[uuid.UUID]) -> list[Chapter]:
+        result = await self.session.execute(
+            select(Chapter)
+            .where(Chapter.project_id == project_id, Chapter.id.in_(chapter_ids))
+            .order_by(Chapter.order.asc())
+        )
+        return list(result.scalars().all())
+
+    async def get_failed_chapters(self, project_id: uuid.UUID) -> list[Chapter]:
+        result = await self.session.execute(
+            select(Chapter)
+            .where(Chapter.project_id == project_id, Chapter.status.in_(["FAILED", "REFUSED"]))
+            .order_by(Chapter.order.asc())
+        )
+        return list(result.scalars().all())
+
+    async def update_status_bulk(self, chapter_ids: list[uuid.UUID], status: str) -> None:
+        from sqlalchemy import update
+        await self.session.execute(
+            update(Chapter).where(Chapter.id.in_(chapter_ids)).values(status=status)
+        )
+        await self.session.flush()
+

@@ -14,11 +14,13 @@ from app.storage.local import LocalStorageBackend
     soft_time_limit=6900,  # SoftTimeLimitExceeded raised at ~1h55m for graceful cleanup
     acks_late=True,
 )
-def translate_book_task(self, job_id_str: str):
+def translate_book_task(self, job_id_str: str, run_id_str: str | None = None):
     job_id = UUID(job_id_str)
+    run_id = UUID(run_id_str) if run_id_str else None
     provider = get_provider()
     storage = LocalStorageBackend()
     service = TranslationService(provider=provider, storage=storage)
 
     with SyncSessionLocal() as db:
-        service.run_translation(job_id=job_id, db=db)
+        service.run_translation(job_id=job_id, run_id=run_id, db=db)
+

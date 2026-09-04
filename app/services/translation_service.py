@@ -12,8 +12,12 @@ from app.models.chapter import Chapter
 from app.models.glossary_entry import GlossaryEntry
 from app.models.project import Project
 from app.models.translation_job import TranslationJob
+from app.models.translation_run import TranslationRun
+from app.models.chunk_revision import ChunkRevision
 from app.models.notification_outbox import NotificationOutbox
+from sqlalchemy import func
 from app.providers.base import TranslationProvider
+
 from app.storage.base import StorageBackend
 from app.services.tm_service import TMService, compute_source_hash
 from app.repositories.chunk_repository import ChunkRepository
@@ -82,16 +86,29 @@ class TranslationService:
         self._semantic_tm_service = SemanticTMService()
         self._chunk_repo = ChunkRepository()
 
-    def run_translation(self, job_id: UUID, db: Session | None = None) -> None:
+    def run_translation(self, job_id: UUID, run_id: UUID | None = None, db: Session | None = None) -> None:
         with SyncSessionLocal() as session:
             job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
             if not job:
                 return
 
+            if run_id is None and job.run_id:
+                run_id = job.run_id
+
+            run = None
+            if run_id:
+                run = session.execute(select(TranslationRun).where(TranslationRun.id == run_id)).scalar_one_or_none()
+                if run:
+                    run.status = "RUNNING"
+                    run.job_id = job.id
+                    session.commit()
+
             project = session.execute(select(Project).where(Project.id == job.project_id)).scalar_one_or_none()
             if not project or not project.source_file_path:
                 job.status = "FAILED"
                 job.error_message = "Project source file is missing"
+                if run:
+                    run.status = "FAILED"
                 session.commit()
                 return
 
@@ -99,7 +116,7 @@ class TranslationService:
             job.status = "TRANSLATING"
             job.started_at = datetime.now(timezone.utc)
             job.progress = 0.0
-            job.current_stage = "TOC & Metadata"
+            job.current_stage = "Translating Chapters" if (run and run.type in ["RETRANSLATE", "RETRY"]) else "TOC & Metadata"
             project.status = "TRANSLATING"
             session.commit()
 
@@ -127,12 +144,38 @@ class TranslationService:
             chapter_id_map = {ch.source_identifier: ch.id for ch in chapters}
             chapter_list_ids = [ch.id for ch in chapters]
 
-            entries = list(
-                session.execute(select(GlossaryEntry).where(GlossaryEntry.project_id == project_id)).scalars().all()
-            )
-            user_prompt = build_user_prompt(custom_instructions, entries)
+            # Run configuration
+            ignore_tm = run.ignore_tm if run else False
+            use_glossary = run.use_glossary if run else True
+            use_previous_as_input = run.use_previous_as_input if run else False
+            run_type = run.type if run else "INITIAL"
 
-        cache_path = Path(cache_dir_path_str) if cache_dir_path_str else None
+            # Determine selected chapter paths
+            selected_chapter_paths: set[str] | None = None
+            if run and run.selected_chapter_ids:
+                sel_ids = {str(cid) for cid in run.selected_chapter_ids}
+                selected_chapters = [ch for ch in chapters if str(ch.id) in sel_ids]
+                selected_chapter_paths = {ch.source_identifier for ch in selected_chapters}
+            elif run and run.type == "RETRY":
+                failed_chapters = [ch for ch in chapters if ch.status in ["FAILED", "REFUSED"]]
+                if failed_chapters:
+                    selected_chapter_paths = {ch.source_identifier for ch in failed_chapters}
+
+            # Build user prompt
+            prompt_instructions = custom_instructions or ""
+            if run and run.custom_instructions:
+                prompt_instructions = f"{prompt_instructions}\n{run.custom_instructions}".strip()
+            if use_previous_as_input:
+                prompt_instructions = f"{prompt_instructions}\nNote: Use the previous translation context to refine and improve accuracy.".strip()
+
+            entries = []
+            if use_glossary:
+                entries = list(
+                    session.execute(select(GlossaryEntry).where(GlossaryEntry.project_id == project_id)).scalars().all()
+                )
+            user_prompt = build_user_prompt(prompt_instructions if prompt_instructions else None, entries)
+
+        cache_path = None if ignore_tm else (Path(cache_dir_path_str) if cache_dir_path_str else None)
         llm = active_provider.create_llm(cache_path=cache_path)
 
         source_path = self._storage.get_path(source_file_path_str)
@@ -142,6 +185,8 @@ class TranslationService:
         tm_hits_tracker: set[str] = set()
 
         def tm_lookup(source_text: str) -> str | None:
+            if ignore_tm:
+                return None
             source_hash = compute_source_hash(source_text)
             with SyncSessionLocal() as session:
                 res = self._tm_service.lookup(
@@ -155,6 +200,7 @@ class TranslationService:
                 if res is not None:
                     tm_hits_tracker.add(source_hash)
                 return res
+
 
         def on_chunk_complete(chapter_key: str, chunk_idx: int, source_text: str, translated_text: str):
             source_hash = compute_source_hash(source_text)
@@ -171,10 +217,33 @@ class TranslationService:
                 chunk_status = "FAILED" if quality_status == "FAIL" else "COMPLETED"
                 failure_reason = "INTEGRITY_FAIL" if quality_status == "FAIL" else None
 
+                has_rev = False
                 if target_chapter_id:
                     stored = self._chunk_repo.get_by_identity(session, project_id, target_chapter_id, chunk_idx)
-                    if stored and stored.status == "COMPLETED" and stored.source_hash != source_hash:
-                        self._chunk_repo.mark_conflict(session, stored.id)
+                    if stored:
+                        if stored.status == "COMPLETED" and stored.source_hash != source_hash:
+                            self._chunk_repo.mark_conflict(session, stored.id)
+
+                        # Non-destructive historical preservation
+                        if stored.translated_text and stored.translated_text != translated_text:
+                            max_rev = session.execute(
+                                select(func.max(ChunkRevision.revision_number))
+                                .where(ChunkRevision.chunk_id == stored.id)
+                            ).scalar_one_or_none() or 0
+                            rev = ChunkRevision(
+                                project_id=project_id,
+                                chapter_id=target_chapter_id,
+                                chunk_id=stored.id,
+                                run_id=run_id,
+                                revision_number=max_rev + 1,
+                                previous_text=stored.translated_text,
+                                revised_text=translated_text,
+                                editor_type="AI_RETRANSLATE" if run_type == "RETRANSLATE" else "AI_RUN",
+                                comment=f"Run {run_id} ({run_type})" if run_id else "Translation run",
+                            )
+                            session.add(rev)
+                            session.commit()
+                            has_rev = True
 
                     self._chunk_repo.upsert_chunk(
                         session,
@@ -186,6 +255,9 @@ class TranslationService:
                         translated_text=translated_text if chunk_status == "COMPLETED" else None,
                         status=chunk_status,
                         job_id=job_id,
+                        translation_run_id=run_id,
+                        has_revisions=has_rev or (stored.has_revisions if stored else False),
+                        force_update=True if (run and run.type in ["RETRANSLATE", "RETRY"]) else False,
                         input_tokens=0 if is_tm_hit else 100,
                         cached_input_tokens=0,
                         output_tokens=len(translated_text.split()),
@@ -237,6 +309,8 @@ class TranslationService:
                         translated_text=None,  # Do not store refusal as translated content
                         status="REFUSED",
                         job_id=job_id,
+                        translation_run_id=run_id,
+                        force_update=True if (run and run.type in ["RETRANSLATE", "RETRY"]) else False,
                         input_tokens=100,
                         cached_input_tokens=0,
                         output_tokens=len(raw_response.split()),
@@ -275,6 +349,16 @@ class TranslationService:
                         updated_at=datetime.now(timezone.utc),
                     )
                 )
+                if run_id:
+                    session.execute(
+                        update(TranslationRun)
+                        .where(TranslationRun.id == run_id)
+                        .values(
+                            input_tokens=llm.input_tokens,
+                            output_tokens=llm.output_tokens,
+                            cached_tokens=llm.input_cache_tokens,
+                        )
+                    )
                 session.commit()
 
                 current_job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
@@ -300,25 +384,33 @@ class TranslationService:
                 on_chunk_refused=on_chunk_refused,
                 on_chapter_complete=on_chapter_complete,
                 preserve_original_on_refusal=True,
+                selected_chapter_paths=selected_chapter_paths,
             )
         except CancellationRequestedError:
             if temp_output_path.exists():
                 temp_output_path.unlink()
             with SyncSessionLocal() as session:
+                now_cancel = datetime.now(timezone.utc)
                 session.execute(
                     update(TranslationJob)
                     .where(TranslationJob.id == job_id)
                     .values(
                         status="CANCELLED",
-                        completed_at=datetime.now(timezone.utc),
-                        updated_at=datetime.now(timezone.utc),
+                        completed_at=now_cancel,
+                        updated_at=now_cancel,
                     )
                 )
                 session.execute(
                     update(Project)
                     .where(Project.id == project_id)
-                    .values(status="READY", updated_at=datetime.now(timezone.utc))
+                    .values(status="READY", updated_at=now_cancel)
                 )
+                if run_id:
+                    session.execute(
+                        update(TranslationRun)
+                        .where(TranslationRun.id == run_id)
+                        .values(status="CANCELLED", completed_at=now_cancel)
+                    )
                 session.commit()
             return
         except Exception as e:
@@ -326,6 +418,7 @@ class TranslationService:
                 temp_output_path.unlink()
             err_msg = str(e)
             outbox_id = None
+            now_err = datetime.now(timezone.utc)
             with SyncSessionLocal() as session:
                 session.execute(
                     update(TranslationJob)
@@ -333,15 +426,21 @@ class TranslationService:
                     .values(
                         status="FAILED",
                         error_message=err_msg,
-                        completed_at=datetime.now(timezone.utc),
-                        updated_at=datetime.now(timezone.utc),
+                        completed_at=now_err,
+                        updated_at=now_err,
                     )
                 )
                 session.execute(
                     update(Project)
                     .where(Project.id == project_id)
-                    .values(status="FAILED", updated_at=datetime.now(timezone.utc))
+                    .values(status="FAILED", updated_at=now_err)
                 )
+                if run_id:
+                    session.execute(
+                        update(TranslationRun)
+                        .where(TranslationRun.id == run_id)
+                        .values(status="FAILED", completed_at=now_err)
+                    )
 
                 # Atomically record failure event in Notification Outbox
                 current_job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
@@ -372,8 +471,16 @@ class TranslationService:
                     logger.warning("Failed to trigger outbox worker: %s", task_exc)
             return
 
-        # Success path
-        final_output_path = self._storage.save_output(project_id, temp_output_path)
+        # Recompile final EPUB deterministically from all active chunks (guarantees complete EPUB output with all chapters)
+        final_output_path = None
+        from app.services.epub_recompiler import EpubRecompiler
+        try:
+            final_recompiled_path = EpubRecompiler(self._storage).recompile(project_id)
+            final_output_path = final_recompiled_path
+        except Exception as recomp_err:
+            logger.warning("Deterministic recompilation failed, falling back to temp output: %s", recomp_err)
+            final_output_path = self._storage.save_output(project_id, temp_output_path)
+
         if temp_output_path.exists():
             temp_output_path.unlink()
 
@@ -403,6 +510,18 @@ class TranslationService:
                     updated_at=now_utc,
                 )
             )
+            if run_id:
+                session.execute(
+                    update(TranslationRun)
+                    .where(TranslationRun.id == run_id)
+                    .values(
+                        status="COMPLETED",
+                        completed_at=now_utc,
+                        input_tokens=llm.input_tokens,
+                        output_tokens=llm.output_tokens,
+                        cached_tokens=llm.input_cache_tokens,
+                    )
+                )
 
             # Calculate duration
             started = job.started_at if job and job.started_at else now_utc
@@ -435,4 +554,5 @@ class TranslationService:
                 process_notification_outbox.delay(outbox_id)
             except Exception as task_exc:
                 logger.warning("Failed to trigger outbox worker: %s", task_exc)
+
 
