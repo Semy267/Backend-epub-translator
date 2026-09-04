@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
-from sqlalchemy import ForeignKey, Integer, String, Text, DateTime, Index, text
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, DateTime, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
@@ -44,6 +44,14 @@ class TranslationMemory(Base):
     source_text: Mapped[str] = mapped_column(Text, nullable=False)
     translated_text: Mapped[str] = mapped_column(Text, nullable=False)
     use_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    # Phase 5: Semantic Vector Translation Memory
+    embedding_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    try:
+        from pgvector.sqlalchemy import Vector
+        embedding = mapped_column(Vector(1536), nullable=True)
+    except Exception:
+        embedding = None
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

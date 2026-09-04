@@ -16,6 +16,7 @@ alembic>=1.13.1
 asyncpg>=0.29.0
 psycopg2-binary>=2.9.9
 aiosqlite>=0.20.0
+pgvector>=0.3.0
 
 # Background Tasks & Real-time
 celery>=5.3.6

@@ -28,7 +28,11 @@ class CancellationRequestedError(Exception):
     pass
 
 
-def build_user_prompt(custom_instructions: str | None, entries: list[GlossaryEntry]) -> str | None:
+def build_user_prompt(
+    custom_instructions: str | None,
+    entries: list[GlossaryEntry],
+    semantic_references: list[dict] | None = None,
+) -> str | None:
     parts = []
 
     enabled = [e for e in entries if e.enabled]
@@ -39,8 +43,19 @@ def build_user_prompt(custom_instructions: str | None, entries: list[GlossaryEnt
             glossary_lines.append(f"- {e.source_term} → {e.target_term}{desc}")
         parts.append("Terminology / Glossary:\n" + "\n".join(glossary_lines))
 
+    if semantic_references:
+        ref_lines = []
+        for ref in semantic_references:
+            src = ref.get("source_text", "")
+            tgt = ref.get("translated_text", "")
+            ref_lines.append(f'- Source: "{src}"\n  Translation: "{tgt}"')
+        parts.append(
+            "Relevant Translation Memory References (Similar Context):\n"
+            + "\n".join(ref_lines)
+        )
+
     if custom_instructions and custom_instructions.strip():
-        if enabled:
+        if enabled or semantic_references:
             parts.append("Custom Instructions:\n" + custom_instructions.strip())
         else:
             parts.append(custom_instructions.strip())
@@ -63,6 +78,8 @@ class TranslationService:
         from app.storage.local import LocalStorageBackend
         self._storage = storage or LocalStorageBackend()
         self._tm_service = TMService()
+        from app.services.semantic_tm_service import SemanticTMService
+        self._semantic_tm_service = SemanticTMService()
         self._chunk_repo = ChunkRepository()
 
     def run_translation(self, job_id: UUID, db: Session | None = None) -> None:
@@ -188,6 +205,17 @@ class TranslationService:
                         source_text=source_text,
                         translated_text=translated_text,
                     )
+                    try:
+                        self._semantic_tm_service.save_semantic_entry(
+                            session,
+                            project_id=project_id,
+                            source_language=source_language,
+                            target_language=target_language,
+                            source_text=source_text,
+                            translated_text=translated_text,
+                        )
+                    except Exception as e:
+                        logger.warning("Failed to record semantic embedding: %s", e)
 
         def on_chunk_refused(chapter_key: str, chunk_idx: int, source_text: str, raw_response: str, reason: str):
             """Rule 5: Refusal Safety — Never persist refusal text, mark as REFUSED."""

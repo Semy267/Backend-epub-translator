@@ -170,3 +170,35 @@ async def import_project_tm(
         "updated": updated_count,
         "warnings": warnings,
     }
+
+
+@router.get("/api/projects/{project_id}/tm/semantic-search")
+async def semantic_search_tm(
+    project_id: uuid.UUID,
+    query: str,
+    limit: int = 3,
+    min_similarity: float = 0.70,
+    db: AsyncSession = Depends(get_async_db),
+):
+    proj_res = await db.execute(select(Project).where(Project.id == project_id))
+    project = proj_res.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    from app.core.database_sync import SyncSessionLocal
+    from app.services.semantic_tm_service import SemanticTMService
+    service = SemanticTMService()
+
+    with SyncSessionLocal() as session:
+        results = service.find_similar(
+            session=session,
+            project_id=project_id,
+            source_language=project.source_language,
+            target_language=project.target_language,
+            query_text=query,
+            limit=limit,
+            min_similarity=min_similarity,
+            global_tm_enabled=project.global_tm_enabled,
+        )
+
+    return results
