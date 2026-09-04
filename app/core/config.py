@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     TRANSLATION_MAX_RETRIES: int = 5
     TRANSLATION_MAX_GROUP_TOKENS: int = 2000
 
+    # Notifications (System-level bot token, with fallback global chat ID for single-user mode)
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_CHAT_ID: str = ""
+    TELEGRAM_NOTIFICATIONS_ENABLED: bool = True
+
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent.parent / ".env"),
         env_file_encoding="utf-8",

@@ -5,7 +5,10 @@ celery_app = Celery(
     "epub_translator",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.workers.translation_task"],
+    include=[
+        "app.workers.translation_task",
+        "app.workers.notification_worker",
+    ],
 )
 
 celery_app.conf.update(

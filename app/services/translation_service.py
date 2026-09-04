@@ -5,16 +5,20 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+import logging
 from app.core.config import settings
 from app.core.database_sync import SyncSessionLocal
 from app.models.chapter import Chapter
 from app.models.glossary_entry import GlossaryEntry
 from app.models.project import Project
 from app.models.translation_job import TranslationJob
+from app.models.notification_outbox import NotificationOutbox
 from app.providers.base import TranslationProvider
 from app.storage.base import StorageBackend
 from app.services.tm_service import TMService, compute_source_hash
 from app.repositories.chunk_repository import ChunkRepository
+
+logger = logging.getLogger(__name__)
 
 import epub_translator
 from epub_translator import SubmitKind
@@ -246,6 +250,7 @@ class TranslationService:
             if temp_output_path.exists():
                 temp_output_path.unlink()
             err_msg = str(e)
+            outbox_id = None
             with SyncSessionLocal() as session:
                 session.execute(
                     update(TranslationJob)
@@ -262,7 +267,34 @@ class TranslationService:
                     .where(Project.id == project_id)
                     .values(status="FAILED", updated_at=datetime.now(timezone.utc))
                 )
+
+                # Atomically record failure event in Notification Outbox
+                current_job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
+                prog = current_job.progress if current_job else 0.0
+                outbox_entry = NotificationOutbox(
+                    event_type="JOB_FAILED",
+                    aggregate_type="translation_job",
+                    aggregate_id=job_id,
+                    payload={
+                        "project_id": str(project_id),
+                        "project_name": project.name if project else "Novel",
+                        "stage": infer_stage(prog),
+                        "progress": prog,
+                        "error_message": err_msg,
+                    },
+                    status="PENDING",
+                )
+                session.add(outbox_entry)
                 session.commit()
+                outbox_id = str(outbox_entry.id)
+
+            # Trigger async notification worker (failure will NEVER fail the job)
+            if outbox_id:
+                try:
+                    from app.workers.notification_worker import process_notification_outbox
+                    process_notification_outbox.delay(outbox_id)
+                except Exception as task_exc:
+                    logger.warning("Failed to trigger outbox worker: %s", task_exc)
             return
 
         # Success path
@@ -270,6 +302,8 @@ class TranslationService:
         if temp_output_path.exists():
             temp_output_path.unlink()
 
+        now_utc = datetime.now(timezone.utc)
+        outbox_id = None
         with SyncSessionLocal() as session:
             session.execute(
                 update(Project)
@@ -277,7 +311,7 @@ class TranslationService:
                 .values(
                     output_file_path=final_output_path,
                     status="COMPLETED",
-                    updated_at=datetime.now(timezone.utc),
+                    updated_at=now_utc,
                 )
             )
             session.execute(
@@ -290,8 +324,40 @@ class TranslationService:
                     input_tokens=llm.input_tokens,
                     output_tokens=llm.output_tokens,
                     cached_tokens=llm.input_cache_tokens,
-                    completed_at=datetime.now(timezone.utc),
-                    updated_at=datetime.now(timezone.utc),
+                    completed_at=now_utc,
+                    updated_at=now_utc,
                 )
             )
+
+            # Calculate duration
+            started = job.started_at if job and job.started_at else now_utc
+            duration = (now_utc - started).total_seconds() if started else None
+
+            # Atomically record success event in Notification Outbox
+            outbox_entry = NotificationOutbox(
+                event_type="JOB_COMPLETED",
+                aggregate_type="translation_job",
+                aggregate_id=job_id,
+                payload={
+                    "project_id": str(project_id),
+                    "project_name": project.name if project else "Novel",
+                    "duration_seconds": duration,
+                    "chapters_count": len(chapters),
+                    "input_tokens": llm.input_tokens,
+                    "output_tokens": llm.output_tokens,
+                    "cached_tokens": llm.input_cache_tokens,
+                },
+                status="PENDING",
+            )
+            session.add(outbox_entry)
             session.commit()
+            outbox_id = str(outbox_entry.id)
+
+        # Trigger async notification worker (failure will NEVER fail the job)
+        if outbox_id:
+            try:
+                from app.workers.notification_worker import process_notification_outbox
+                process_notification_outbox.delay(outbox_id)
+            except Exception as task_exc:
+                logger.warning("Failed to trigger outbox worker: %s", task_exc)
+

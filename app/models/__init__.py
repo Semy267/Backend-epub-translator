@@ -5,6 +5,7 @@ from app.models.translation_job import TranslationJob
 from app.models.glossary_entry import GlossaryEntry
 from app.models.translation_chunk import TranslationChunk
 from app.models.translation_memory import TranslationMemory
+from app.models.notification_outbox import NotificationOutbox
 
 __all__ = [
     "Base",
@@ -14,4 +15,5 @@ __all__ = [
     "GlossaryEntry",
     "TranslationChunk",
     "TranslationMemory",
+    "NotificationOutbox",
 ]
