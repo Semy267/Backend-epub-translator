@@ -10,10 +10,13 @@ class ProjectBase(BaseModel):
     target_language: str = "Indonesian"
     submit_kind: str = "REPLACE"
     custom_instructions: str | None = None
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    api_base_url: str | None = None
 
 
 class ProjectCreate(ProjectBase):
-    pass
+    api_key: str | None = None
 
 
 class ProjectUpdate(BaseModel):
@@ -23,6 +26,10 @@ class ProjectUpdate(BaseModel):
     target_language: str | None = None
     submit_kind: str | None = None
     custom_instructions: str | None = None
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    api_key: str | None = None
+    api_base_url: str | None = None
 
 
 class ProjectResponse(ProjectBase):
@@ -34,6 +41,8 @@ class ProjectResponse(ProjectBase):
     output_file_path: str | None = None
     cache_dir_path: str | None = None
     epub_metadata: dict | None = None
+    has_custom_api_key: bool = False
+    masked_api_key: str | None = None
     created_at: datetime
     updated_at: datetime
 

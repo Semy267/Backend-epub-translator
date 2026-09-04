@@ -32,6 +32,12 @@ class Project(Base):
     epub_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     global_tm_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
+    # Phase 3.4 Multi-Provider & BYOK
+    llm_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    llm_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

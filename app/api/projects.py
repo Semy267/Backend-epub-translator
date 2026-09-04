@@ -15,19 +15,32 @@ router = APIRouter(prefix="/api/projects", tags=["projects"])
 storage = LocalStorageBackend()
 
 
+from app.core.security_crypto import decrypt_credential, mask_credential
+
+
+def format_project_response(project) -> ProjectResponse:
+    has_key = bool(project.encrypted_api_key)
+    masked = mask_credential(decrypt_credential(project.encrypted_api_key)) if has_key else None
+    resp = ProjectResponse.model_validate(project)
+    resp.has_custom_api_key = has_key
+    resp.masked_api_key = masked
+    return resp
+
+
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(data: ProjectCreate, db: AsyncSession = Depends(get_async_db)):
     repo = ProjectRepository(db)
     project = await repo.create(data)
     await db.commit()
     await db.refresh(project)
-    return project
+    return format_project_response(project)
 
 
 @router.get("", response_model=list[ProjectResponse])
 async def list_projects(limit: int = 100, offset: int = 0, db: AsyncSession = Depends(get_async_db)):
     repo = ProjectRepository(db)
-    return await repo.list_all(limit=limit, offset=offset)
+    projects = await repo.list_all(limit=limit, offset=offset)
+    return [format_project_response(p) for p in projects]
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
@@ -36,7 +49,7 @@ async def get_project(project_id: uuid.UUID, db: AsyncSession = Depends(get_asyn
     project = await repo.get_by_id(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    return project
+    return format_project_response(project)
 
 
 @router.patch("/{project_id}", response_model=ProjectResponse)
@@ -48,7 +61,7 @@ async def update_project(project_id: uuid.UUID, data: ProjectUpdate, db: AsyncSe
     updated = await repo.update(project, data)
     await db.commit()
     await db.refresh(updated)
-    return updated
+    return format_project_response(updated)
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

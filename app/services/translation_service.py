@@ -58,9 +58,10 @@ def infer_stage(progress: float) -> str:
 
 
 class TranslationService:
-    def __init__(self, provider: TranslationProvider, storage: StorageBackend):
+    def __init__(self, provider: TranslationProvider | None = None, storage: StorageBackend | None = None):
         self._provider = provider
-        self._storage = storage
+        from app.storage.local import LocalStorageBackend
+        self._storage = storage or LocalStorageBackend()
         self._tm_service = TMService()
         self._chunk_repo = ChunkRepository()
 
@@ -84,6 +85,10 @@ class TranslationService:
             job.current_stage = "TOC & Metadata"
             project.status = "TRANSLATING"
             session.commit()
+
+            # Resolve project-level provider (BYOK or custom provider if configured)
+            from app.providers.factory import get_provider_for_project
+            active_provider = self._provider or get_provider_for_project(project)
 
             # Extract scalar values needed during translation
             project_id = project.id
@@ -111,7 +116,7 @@ class TranslationService:
             user_prompt = build_user_prompt(custom_instructions, entries)
 
         cache_path = Path(cache_dir_path_str) if cache_dir_path_str else None
-        llm = self._provider.create_llm(cache_path=cache_path)
+        llm = active_provider.create_llm(cache_path=cache_path)
 
         source_path = self._storage.get_path(source_file_path_str)
         temp_output_path = self._storage.get_temp_path(project_id)

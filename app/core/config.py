@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     NVIDIA_MODEL: str = "qwen/qwen2.5-72b-instruct"
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
 
+    # OpenAI Configuration
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+
+    # Security & BYOK Encryption Key
+    CREDENTIALS_ENCRYPTION_KEY: str = ""
+
     STORAGE_PATH: str = "./storage"
     MAX_FILE_SIZE_MB: int = 100
 

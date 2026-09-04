@@ -10,7 +10,13 @@ class ProjectRepository:
         self.session = session
 
     async def create(self, data: ProjectCreate) -> Project:
-        project = Project(**data.model_dump())
+        payload = data.model_dump()
+        raw_key = payload.pop("api_key", None)
+        from app.core.security_crypto import encrypt_credential
+        if raw_key:
+            payload["encrypted_api_key"] = encrypt_credential(raw_key)
+
+        project = Project(**payload)
         self.session.add(project)
         await self.session.flush()
         return project
@@ -27,6 +33,13 @@ class ProjectRepository:
 
     async def update(self, project: Project, data: ProjectUpdate | dict) -> Project:
         update_data = data if isinstance(data, dict) else data.model_dump(exclude_unset=True)
+        raw_key = update_data.pop("api_key", None)
+        from app.core.security_crypto import encrypt_credential
+        if raw_key:
+            update_data["encrypted_api_key"] = encrypt_credential(raw_key)
+        elif raw_key == "":
+            update_data["encrypted_api_key"] = None
+
         for key, value in update_data.items():
             setattr(project, key, value)
         await self.session.flush()
