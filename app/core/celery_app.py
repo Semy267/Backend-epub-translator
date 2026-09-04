@@ -8,6 +8,7 @@ celery_app = Celery(
     include=[
         "app.workers.translation_task",
         "app.workers.notification_worker",
+        "app.workers.extraction_task",
     ],
 )
 

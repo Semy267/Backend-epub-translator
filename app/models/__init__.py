@@ -6,6 +6,8 @@ from app.models.glossary_entry import GlossaryEntry
 from app.models.translation_chunk import TranslationChunk
 from app.models.translation_memory import TranslationMemory
 from app.models.notification_outbox import NotificationOutbox
+from app.models.extraction_run import ExtractionRun
+from app.models.extracted_candidate_term import ExtractedCandidateTerm
 
 __all__ = [
     "Base",
@@ -16,4 +18,6 @@ __all__ = [
     "TranslationChunk",
     "TranslationMemory",
     "NotificationOutbox",
+    "ExtractionRun",
+    "ExtractedCandidateTerm",
 ]
