@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from app.models.project import Project
     from app.models.chapter import Chapter
     from app.models.translation_job import TranslationJob
+    from app.models.chunk_revision import ChunkRevision
 
 
 class TranslationChunk(Base):
@@ -47,6 +48,9 @@ class TranslationChunk(Base):
     raw_response: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
+    # Phase 4.1 Post-Editing & Revisions
+    has_revisions: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -62,3 +66,6 @@ class TranslationChunk(Base):
     project: Mapped["Project"] = relationship("Project", back_populates="chunks")
     chapter: Mapped["Chapter"] = relationship("Chapter", back_populates="chunks")
     job: Mapped["TranslationJob | None"] = relationship("TranslationJob")
+    revisions: Mapped[list["ChunkRevision"]] = relationship(
+        "ChunkRevision", back_populates="chunk", cascade="all, delete-orphan", order_by="ChunkRevision.revision_number"
+    )

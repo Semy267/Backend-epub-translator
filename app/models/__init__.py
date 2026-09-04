@@ -8,6 +8,7 @@ from app.models.translation_memory import TranslationMemory
 from app.models.notification_outbox import NotificationOutbox
 from app.models.extraction_run import ExtractionRun
 from app.models.extracted_candidate_term import ExtractedCandidateTerm
+from app.models.chunk_revision import ChunkRevision
 
 __all__ = [
     "Base",
@@ -20,4 +21,5 @@ __all__ = [
     "NotificationOutbox",
     "ExtractionRun",
     "ExtractedCandidateTerm",
+    "ChunkRevision",
 ]

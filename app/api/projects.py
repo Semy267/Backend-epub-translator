@@ -207,3 +207,24 @@ async def download_translated_epub(project_id: uuid.UUID, db: AsyncSession = Dep
         media_type="application/epub+zip",
         filename=filename,
     )
+
+
+@router.post("/{project_id}/recompile", response_model=ProjectResponse)
+async def recompile_project_epub(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+    import asyncio
+    from app.services.epub_recompiler import EpubRecompiler
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    recompiler = EpubRecompiler(storage)
+    try:
+        await asyncio.to_thread(recompiler.recompile, project_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Recompilation failed: {str(e)}")
+
+    await db.refresh(project)
+    return format_project_response(project)

@@ -8,6 +8,8 @@ from app.api.jobs import router as jobs_router
 from app.api.glossary import router as glossary_router
 from app.api.analytics import router as analytics_router
 from app.api.extractions import router as extractions_router
+from app.api.revisions import router as revisions_router
+from app.api.tm import router as tm_router
 
 
 @asynccontextmanager
@@ -34,6 +36,8 @@ app.include_router(jobs_router)
 app.include_router(glossary_router)
 app.include_router(analytics_router)
 app.include_router(extractions_router)
+app.include_router(revisions_router)
+app.include_router(tm_router)
 
 
 

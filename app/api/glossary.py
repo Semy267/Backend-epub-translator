@@ -73,7 +73,15 @@ async def export_glossary(
     repo = GlossaryRepository(db)
     entries = await repo.list_by_project(project_id)
 
-    if format.lower() == "json":
+    if format.lower() == "tbx":
+        from app.interop.tbx_handler import export_tbx
+        tbx_xml = export_tbx(entries, source_lang=project.source_language, target_lang=project.target_language)
+        return Response(
+            content=tbx_xml,
+            media_type="application/x-tbx+xml",
+            headers={"Content-Disposition": f'attachment; filename="glossary_{project_id}.tbx"'},
+        )
+    elif format.lower() == "json":
         data = [
             {
                 "source_term": e.source_term,
@@ -119,7 +127,15 @@ async def import_glossary(
     raw_items = []
     warnings = []
 
-    if filename.endswith(".json") or text.strip().startswith("["):
+    if filename.endswith(".tbx") or filename.endswith(".xml") or "<martif" in text:
+        from app.interop.tbx_handler import parse_tbx
+        try:
+            parsed = parse_tbx(text)
+            for idx, item in enumerate(parsed, start=1):
+                raw_items.append((idx, item["source_term"], item["target_term"], item.get("notes"), True))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid TBX XML content: {str(e)}")
+    elif filename.endswith(".json") or text.strip().startswith("["):
         try:
             data = json.loads(text)
             if not isinstance(data, list):
