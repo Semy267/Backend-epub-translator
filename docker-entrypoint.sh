@@ -7,5 +7,12 @@ if [ -n "$DATABASE_URL" ] || [ -n "$DATABASE_SYNC_URL" ]; then
     alembic upgrade head || echo "[WARN] Migration failed or database not ready yet."
 fi
 
+# Auto-start Celery worker in background for single-service deployments (default: true)
+if [ "$RUN_CELERY" != "false" ]; then
+    echo "[INFO] Starting Celery Worker in background..."
+    celery -A app.core.celery_app worker --loglevel=info --pool=solo &
+fi
+
 # Execute the main container command
 exec "$@"
+

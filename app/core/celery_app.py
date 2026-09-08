@@ -1,5 +1,11 @@
+import ssl
 from celery import Celery
 from app.core.config import settings
+
+extra_conf = {}
+if settings.REDIS_URL.startswith("rediss://"):
+    extra_conf["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_NONE}
+    extra_conf["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_NONE}
 
 celery_app = Celery(
     "epub_translator",
@@ -21,4 +27,6 @@ celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     task_time_limit=7200,  # 2 hours max for long book translation
+    **extra_conf,
 )
+
