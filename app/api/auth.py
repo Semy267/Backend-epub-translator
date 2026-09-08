@@ -69,7 +69,7 @@ async def guest_login(db: AsyncSession = Depends(get_async_db)):
     """Creates or returns an ephemeral anonymous guest session for portfolio demos."""
     import uuid
     guest_id = uuid.uuid4()
-    guest_email = f"guest_{str(guest_id)[:8]}@demo.local"
+    guest_email = f"guest_{str(guest_id)[:8]}@guest.example.com"
     guest_user = User(
         id=guest_id,
         email=guest_email,

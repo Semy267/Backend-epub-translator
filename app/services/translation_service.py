@@ -323,7 +323,7 @@ class TranslationService:
                             ch.status = "TRANSLATING"
                             session.commit()
 
-                if chunk_status == "COMPLETED":
+                if chunk_status == "COMPLETED" and not (is_guest_project and guest_char_count[0] >= settings.GUEST_TRANSLATION_CHAR_LIMIT):
                     self._tm_service.save(
                         session,
                         project_id=project_id,
