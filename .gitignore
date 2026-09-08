@@ -13,8 +13,9 @@
 epub_translator.db
 
 # Storage & Logs
-storage/
-storage/*
+/storage/
+/storage/*
+
 .logs/
 *.log
 
