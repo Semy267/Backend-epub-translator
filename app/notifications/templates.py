@@ -62,3 +62,201 @@ def render_telegram_message(event_type: str, payload: dict[str, Any]) -> str:
             f"📖 <b>Project:</b> {project_name}\n"
             f"{details}"
         )
+
+
+def slugify_title(text: str) -> str:
+    """Converts a project title to a clean telegram command-safe slug like /harry_potter."""
+    import re
+    cleaned = re.sub(r"[^\w\s-]", "", text.strip().lower())
+    slug = re.sub(r"[-\s]+", "_", cleaned).strip("_")
+    return slug or "project"
+
+
+def render_progress_bar(percentage: float, length: int = 10) -> str:
+    """Renders visual progress bar. Accepts either 0.0-1.0 or 0.0-100.0."""
+    val = float(percentage)
+    if 0.0 < val <= 1.0:
+        val = val * 100.0
+    clamped = max(0.0, min(100.0, val))
+    filled_len = int(round(length * (clamped / 100.0)))
+    filled_len = max(0, min(length, filled_len))
+    return "█" * filled_len + "░" * (length - filled_len)
+
+
+def render_help_message(chat_id: str | int | None = None) -> str:
+    """Renders /start and /help command instructions."""
+    chat_str = f"<code>{chat_id}</code>" if chat_id else "<i>Belum terdeteksi</i>"
+    return (
+        "👋 <b>Selamat datang di AI EPUB Translator Bot!</b>\n\n"
+        "Bot ini terhubung dengan platform AI EPUB Translator Anda untuk memantau progres dan mengontrol translasi buku langsung dari Telegram.\n\n"
+        "📌 <b>Daftar Perintah:</b>\n\n"
+        "• <b>/projects</b>\n"
+        "  Melihat semua daftar proyek buku dan shortcut perintahnya.\n\n"
+        "• <b>/progress</b> atau <b>/status</b>\n"
+        "  Melihat ringkasan progres dari seluruh proyek buku yang ada.\n\n"
+        "• <b>/&lt;nama_project&gt; progress</b>\n"
+        "  Melihat detail persentase dan chapter yang sedang diproses untuk buku tertentu.\n"
+        "  <i>Contoh:</i> <code>/harry_potter progress</code> atau <code>/p1 progress</code>\n\n"
+        "• <b>/&lt;nama_project&gt; retry</b>\n"
+        "  Melanjutkan/mengulang kembali translasi chapter buku yang sempat gagal.\n"
+        "  <i>Contoh:</i> <code>/harry_potter retry</code> atau <code>/p1 retry</code>\n\n"
+        "• <b>/help</b>\n"
+        "  Menampilkan bantuan ini kapan saja.\n\n"
+        f"🔑 <b>ID Chat Telegram Anda:</b> {chat_str}\n"
+        "<i>(Gunakan ID ini pada setting notifikasi proyek atau variabel TELEGRAM_CHAT_ID).</i>"
+    )
+
+
+def render_projects_list_message(projects: list[dict[str, Any]]) -> str:
+    """Renders the response for /projects command."""
+    if not projects:
+        return (
+            "📚 <b>Daftar Proyek Buku</b>\n\n"
+            "<i>Belum ada proyek buku yang dibuat di sistem.</i>\n"
+            "Silakan unggah file EPUB terlebih dahulu melalui web dashboard."
+        )
+
+    lines = [f"📚 <b>Daftar Proyek Buku ({len(projects)} buku):</b>\n"]
+    for idx, p in enumerate(projects, start=1):
+        title = html.escape(str(p.get("title", "Tanpa Judul")))
+        status = p.get("status", "READY")
+        progress_val = float(p.get("progress", 0.0))
+        pct = progress_val * 100.0 if progress_val <= 1.0 else progress_val
+        slug = slugify_title(p.get("title", f"p{idx}"))
+        p_index_cmd = f"p{idx}"
+
+        status_emoji = {
+            "TRANSLATING": "🔄",
+            "COMPLETED": "✅",
+            "FAILED": "⚠️",
+            "READY": "⏳",
+            "QUEUED": "⏱️",
+        }.get(status, "📄")
+
+        progress_str = f" - <b>{pct:.1f}%</b>" if status in ["TRANSLATING", "COMPLETED", "FAILED"] else ""
+
+        lines.append(
+            f"<b>{idx}. {status_emoji} {title}</b>\n"
+            f"   Status: <code>{status}</code>{progress_str}\n"
+            f"   👉 Cek progres: /{slug}_progress atau /{p_index_cmd}_progress\n"
+            f"   👉 Retry jika gagal: /{slug}_retry atau /{p_index_cmd}_retry\n"
+        )
+
+    lines.append(
+        "💡 <i>Tip: Anda juga bisa mengetik:</i>\n"
+        "<code>/&lt;nama_buku&gt; progress</code> atau <code>/&lt;nama_buku&gt; retry</code>"
+    )
+    return "\n".join(lines)
+
+
+def render_single_project_progress(p: dict[str, Any]) -> str:
+    """Renders detailed status for a single project (/<project> progress)."""
+    title = html.escape(str(p.get("title", "EPUB Translation")))
+    status = p.get("status", "READY")
+    progress_val = float(p.get("progress", 0.0))
+    pct = progress_val * 100.0 if progress_val <= 1.0 else progress_val
+    pct = max(0.0, min(100.0, pct))
+    bar = render_progress_bar(pct)
+
+    ch_title = html.escape(str(p.get("current_chapter", "Belum dimulai")))
+    ch_order = p.get("current_chapter_order")
+    ch_total = p.get("total_chapters", 0)
+    ch_comp = p.get("completed_chapters", 0)
+
+    if ch_order is not None and ch_order > 0:
+        ch_str = f"Chapter {ch_order}: {ch_title}"
+    else:
+        ch_str = ch_title
+
+    chapter_stats = f" ({ch_comp}/{ch_total} chapter)" if ch_total > 0 else ""
+
+    in_tok = p.get("input_tokens", 0)
+    out_tok = p.get("output_tokens", 0)
+    stage = html.escape(str(p.get("current_stage", status)))
+    duration = format_duration(p.get("duration_seconds"))
+    src_lang = p.get("source_language", "en").upper()
+    tgt_lang = p.get("target_language", "id").upper()
+    slug = slugify_title(title)
+
+    status_badge = {
+        "TRANSLATING": "🔄 <b>SEDANG DITERJEMAHKAN</b>",
+        "COMPLETED": "✅ <b>SELESAI (100%)</b>",
+        "FAILED": "⚠️ <b>GAGAL</b>",
+        "READY": "⏳ <b>SIAP DITERJEMAHKAN</b>",
+        "QUEUED": "⏱️ <b>DALAM ANTRIAN</b>",
+    }.get(status, f"📄 <b>{status}</b>")
+
+    retry_hint = (
+        f"\n💡 <i>Gagal? Ketik</i> <code>/{slug}_retry</code> <i>untuk melanjutkan.</i>\n"
+        if status in ["FAILED", "CANCELLED"] or p.get("failed_chapters_count", 0) > 0
+        else ""
+    )
+
+    return (
+        f"📖 <b>{title}</b>\n"
+        f"🌐 Bahasa: {src_lang} ➔ {tgt_lang}\n"
+        f"🏷️ Status: {status_badge}\n"
+        f"📊 <b>Progress:</b> <b>{pct:.1f}%</b>\n"
+        f"<code>[{bar}]</code>\n\n"
+        f"📑 <b>Chapter Saat Ini:</b>\n"
+        f"👉 <b>{ch_str}</b>{chapter_stats}\n\n"
+        f"📍 <b>Tahap:</b> {stage}\n"
+        f"⏱️ <b>Waktu Berjalan:</b> {duration}\n"
+        f"💡 <b>Penggunaan Token:</b> {in_tok:,} in | {out_tok:,} out"
+        f"{retry_hint}"
+    )
+
+
+def render_all_projects_progress(projects: list[dict[str, Any]]) -> str:
+    """Renders summary of all projects for /progress or /status without args."""
+    if not projects:
+        return (
+            "ℹ️ <b>Tidak ada proyek translasi yang terdaftar saat ini.</b>\n\n"
+            "<i>Unggah file EPUB melalui web dashboard untuk memulai.</i>"
+        )
+
+    active_projects = [p for p in projects if p.get("status") in ["TRANSLATING", "QUEUED"]]
+    finished_projects = [p for p in projects if p.get("status") == "COMPLETED"]
+    failed_projects = [p for p in projects if p.get("status") in ["FAILED", "CANCELLED"]]
+    other_projects = [p for p in projects if p.get("status") not in ["TRANSLATING", "QUEUED", "COMPLETED", "FAILED", "CANCELLED"]]
+
+    messages = ["📊 <b>[AI EPUB Translator] Status Seluruh Proyek</b>\n"]
+
+    if active_projects:
+        messages.append("🔄 <b>Sedang Berjalan Aktif:</b>")
+        for p in active_projects:
+            title = html.escape(str(p.get("title", "Novel")))
+            progress_val = float(p.get("progress", 0.0))
+            pct = progress_val * 100.0 if progress_val <= 1.0 else progress_val
+            pct = max(0.0, min(100.0, pct))
+            bar = render_progress_bar(pct)
+            ch_title = html.escape(str(p.get("current_chapter", "Memproses...")))
+            ch_order = p.get("current_chapter_order")
+            ch_total = p.get("total_chapters", 0)
+            ch_comp = p.get("completed_chapters", 0)
+            ch_str = f"Chapter {ch_order}: {ch_title}" if ch_order else ch_title
+            chapter_stats = f" ({ch_comp}/{ch_total} ch)" if ch_total > 0 else ""
+
+            messages.append(
+                f"• <b>{title}</b>\n"
+                f"  <b>{pct:.1f}%</b> <code>[{bar}]</code>\n"
+                f"  👉 <i>{ch_str}</i>{chapter_stats}\n"
+            )
+
+    if failed_projects:
+        messages.append("⚠️ <b>Perlu Perhatian (Gagal):</b>")
+        for p in failed_projects:
+            title = html.escape(str(p.get("title", "Novel")))
+            slug = slugify_title(title)
+            messages.append(f"• <b>{title}</b> — Gagal 👉 Ketik <code>/{slug}_retry</code> untuk lanjut")
+        messages.append("")
+
+    if finished_projects:
+        messages.append(f"✅ <b>Selesai:</b> {len(finished_projects)} buku (siap diunduh di dashboard)")
+
+    if other_projects:
+        messages.append(f"⏳ <b>Draft / Belum Dijalankan:</b> {len(other_projects)} buku")
+
+    messages.append("\n💡 <i>Ketik /projects untuk melihat daftar lengkap dan shortcut buku.</i>")
+    return "\n".join(messages)
+

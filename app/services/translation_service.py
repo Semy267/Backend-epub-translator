@@ -308,6 +308,12 @@ class TranslationService:
                         failure_reason=failure_reason,
                     )
 
+                    if target_chapter_id:
+                        ch = session.execute(select(Chapter).where(Chapter.id == target_chapter_id)).scalar_one_or_none()
+                        if ch and ch.status not in ["COMPLETED", "FAILED"]:
+                            ch.status = "TRANSLATING"
+                            session.commit()
+
                 if chunk_status == "COMPLETED":
                     self._tm_service.save(
                         session,
@@ -377,6 +383,14 @@ class TranslationService:
         def on_progress(progress: float):
             stage = infer_stage(progress)
             with SyncSessionLocal() as session:
+                current_ch = session.execute(
+                    select(Chapter).where(Chapter.project_id == project_id, Chapter.status == "TRANSLATING").order_by(Chapter.order.asc()).limit(1)
+                ).scalar_one_or_none()
+                if current_ch and current_ch.title:
+                    stage = f"Translating Chapter {current_ch.order}: {current_ch.title}"
+                elif current_ch:
+                    stage = f"Translating Chapter {current_ch.order}"
+
                 session.execute(
                     update(TranslationJob)
                     .where(TranslationJob.id == job_id)

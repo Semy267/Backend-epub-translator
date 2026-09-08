@@ -89,3 +89,47 @@ class TelegramNotifier(NotificationProvider):
         except Exception as exc:
             logger.error("Synchronous Telegram delivery failed: %s", exc)
             return False
+
+    async def send_direct_message(
+        self,
+        chat_id: str | int,
+        text: str,
+        parse_mode: str = "HTML",
+        disable_web_page_preview: bool = True,
+    ) -> bool:
+        """Sends arbitrary formatted text message directly to a Telegram chat."""
+        bot_token = self._bot_token
+        if not bot_token:
+            logger.warning("send_direct_message skipped: TELEGRAM_BOT_TOKEN is empty.")
+            return False
+
+        url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+        body = {
+            "chat_id": str(chat_id),
+            "text": text,
+            "parse_mode": parse_mode,
+            "disable_web_page_preview": disable_web_page_preview,
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(url, json=body)
+                return response.status_code == 200
+        except Exception as exc:
+            logger.error("Failed to send direct Telegram message to %s: %s", chat_id, exc)
+            return False
+
+
+async def send_telegram_message(
+    chat_id: str | int,
+    text: str,
+    bot_token: str | None = None,
+    parse_mode: str = "HTML",
+) -> bool:
+    """Convenience helper to send a Telegram message directly."""
+    token = bot_token or settings.TELEGRAM_BOT_TOKEN
+    if not token:
+        return False
+    notifier = TelegramNotifier(bot_token=token)
+    return await notifier.send_direct_message(chat_id=chat_id, text=text, parse_mode=parse_mode)
+

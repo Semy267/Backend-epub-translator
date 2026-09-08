@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
     TELEGRAM_NOTIFICATIONS_ENABLED: bool = True
+    TELEGRAM_BOT_POLLING: bool = True
+    BACKEND_PUBLIC_URL: str = ""
+
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent.parent / ".env"),

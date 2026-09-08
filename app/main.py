@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,11 +13,30 @@ from app.api.extractions import router as extractions_router
 from app.api.revisions import router as revisions_router
 from app.api.tm import router as tm_router
 from app.api.auth import router as auth_router
+from app.api.telegram import router as telegram_router
+from app.services.telegram_bot_service import TelegramBotService
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
+    # Optional automated background Telegram Bot polling
+    polling_task = None
+    if settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_BOT_POLLING:
+        logger.info("Initializing Telegram Bot background polling...")
+        polling_task = asyncio.create_task(
+            TelegramBotService.start_polling(settings.TELEGRAM_BOT_TOKEN)
+        )
+    try:
+        yield
+    finally:
+        if polling_task:
+            polling_task.cancel()
+            try:
+                await polling_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
@@ -23,6 +44,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
 
 app.add_middleware(
     CORSMiddleware,
