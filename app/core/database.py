@@ -9,8 +9,16 @@ if db_url.startswith("postgres://"):
 elif db_url.startswith("postgresql://") and not db_url.startswith("postgresql+"):
     db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
-# For SQLite async compatibility
 connect_args = {}
+
+# Supabase / PgBouncer pooler compatibility with asyncpg:
+# 1. asyncpg doesn't accept 'pgbouncer' as a valid connection argument
+# 2. PgBouncer transaction mode requires statement_cache_size = 0
+if "pgbouncer=true" in db_url or ":6543" in db_url:
+    connect_args["statement_cache_size"] = 0
+    db_url = db_url.replace("?pgbouncer=true", "").replace("&pgbouncer=true", "")
+
+# For SQLite async compatibility
 if db_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
 
@@ -19,6 +27,7 @@ async_engine = create_async_engine(
     connect_args=connect_args,
     echo=False,
 )
+
 
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,
