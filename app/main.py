@@ -19,9 +19,63 @@ from app.services.telegram_bot_service import TelegramBotService
 logger = logging.getLogger(__name__)
 
 
+from app.core.database import AsyncSessionLocal
+from app.core.security_auth import get_password_hash
+from app.models.user import User
+from app.repositories.user_repository import UserRepository
+from app.services.project_cleanup_service import ProjectCleanupService
+
+
+async def seed_superadmin():
+    """Ensures a default Superadmin account exists on startup."""
+    if not settings.SUPERADMIN_EMAIL or not settings.SUPERADMIN_PASSWORD:
+        return
+    async with AsyncSessionLocal() as session:
+        repo = UserRepository(session)
+        existing = await repo.get_by_email(settings.SUPERADMIN_EMAIL)
+        if not existing:
+            logger.info("Seeding default Superadmin user: %s", settings.SUPERADMIN_EMAIL)
+            admin = User(
+                email=settings.SUPERADMIN_EMAIL,
+                hashed_password=get_password_hash(settings.SUPERADMIN_PASSWORD),
+                full_name="Superadmin",
+                role="SUPERADMIN",
+                is_active=True,
+                is_anonymous=False,
+            )
+            session.add(admin)
+            await session.commit()
+
+
+async def periodic_guest_cleanup():
+    """Periodically cleans up expired guest demo projects every hour."""
+    while True:
+        try:
+            async with AsyncSessionLocal() as session:
+                await ProjectCleanupService.cleanup_expired_async(session)
+        except Exception as exc:
+            logger.warning("Error during periodic guest project cleanup: %s", exc)
+        await asyncio.sleep(3600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Optional automated background Telegram Bot polling
+    # 1. Seed Superadmin account
+    try:
+        await seed_superadmin()
+    except Exception as exc:
+        logger.warning("Failed to seed superadmin: %s", exc)
+
+    # 2. Cleanup expired guest projects on startup
+    try:
+        async with AsyncSessionLocal() as session:
+            await ProjectCleanupService.cleanup_expired_async(session)
+    except Exception as exc:
+        logger.warning("Initial guest cleanup skipped: %s", exc)
+
+    # 3. Background tasks
+    cleanup_task = asyncio.create_task(periodic_guest_cleanup())
+
     polling_task = None
     if settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_BOT_POLLING:
         logger.info("Initializing Telegram Bot background polling...")
@@ -31,6 +85,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        cleanup_task.cancel()
         if polling_task:
             polling_task.cancel()
             try:

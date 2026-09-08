@@ -49,11 +49,52 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_async_db)):
             detail="User account is inactive",
         )
 
-    token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    token = create_access_token(
+        data={
+            "sub": str(user.id),
+            "email": user.email,
+            "role": getattr(user, "role", "SUPERADMIN"),
+            "isAnonymous": getattr(user, "is_anonymous", False),
+        }
+    )
     return TokenResponse(
         access_token=token,
         token_type="bearer",
         user=UserResponse.model_validate(user),
+    )
+
+
+@router.post("/guest", response_model=TokenResponse)
+async def guest_login(db: AsyncSession = Depends(get_async_db)):
+    """Creates or returns an ephemeral anonymous guest session for portfolio demos."""
+    import uuid
+    guest_id = uuid.uuid4()
+    guest_email = f"guest_{str(guest_id)[:8]}@demo.local"
+    guest_user = User(
+        id=guest_id,
+        email=guest_email,
+        hashed_password="N/A",
+        full_name="Pengunjung Demo",
+        role="GUEST",
+        is_anonymous=True,
+        is_active=True,
+    )
+    db.add(guest_user)
+    await db.commit()
+    await db.refresh(guest_user)
+
+    token = create_access_token(
+        data={
+            "sub": str(guest_user.id),
+            "email": guest_user.email,
+            "role": "GUEST",
+            "isAnonymous": True,
+        }
+    )
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        user=UserResponse.model_validate(guest_user),
     )
 
 

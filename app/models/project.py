@@ -42,6 +42,10 @@ class Project(Base):
     encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     api_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
+    # Superadmin vs Guest Demo
+    is_guest: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

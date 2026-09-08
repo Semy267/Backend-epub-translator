@@ -25,21 +25,44 @@ async def get_current_user_optional(
     if not payload:
         return None
 
-    user_id_str = payload.get("sub")
+    user_id_str = str(payload.get("sub") or "")
     if not user_id_str:
         return None
+
+    is_anon = bool(payload.get("isAnonymous") or payload.get("role") == "GUEST" or user_id_str.startswith("guest_"))
 
     try:
         user_id = uuid.UUID(user_id_str)
     except ValueError:
-        return None
+        user_id = uuid.uuid5(uuid.NAMESPACE_DNS, user_id_str)
 
     repo = UserRepository(db)
     user = await repo.get_by_id(user_id)
-    if not user or not user.is_active:
-        return None
+    if user:
+        if not user.is_active:
+            return None
+        return user
 
-    return user
+    # If anonymous guest is not yet in users table, construct guest user object
+    if is_anon:
+        guest_user = User(
+            id=user_id,
+            email=payload.get("email") or f"guest_{str(user_id)[:8]}@demo.local",
+            hashed_password="N/A",
+            full_name="Pengunjung Demo",
+            role="GUEST",
+            is_anonymous=True,
+            is_active=True,
+        )
+        try:
+            db.add(guest_user)
+            await db.flush()
+        except Exception:
+            # If already exists or rollback, return the in-memory object
+            pass
+        return guest_user
+
+    return None
 
 
 async def get_current_user(

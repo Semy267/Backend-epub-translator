@@ -221,10 +221,17 @@ class TranslationService:
         source_path = self._storage.get_path(source_file_path_str)
         temp_output_path = self._storage.get_temp_path(project_id)
 
-        # Track TM hits for chunk recording
+        # Track TM hits for chunk recording and guest demo character limits
         tm_hits_tracker: set[str] = set()
+        is_guest_project = bool(getattr(project, "is_guest", False))
+        guest_char_count = [0]
 
         def tm_lookup(source_text: str) -> str | None:
+            # Enforce character limit for portfolio guest demo
+            if is_guest_project and guest_char_count[0] >= settings.GUEST_TRANSLATION_CHAR_LIMIT:
+                # Keep remaining text intact in original language without consuming LLM quota
+                return source_text
+
             if ignore_tm:
                 return None
             source_hash = compute_source_hash(source_text)
@@ -243,6 +250,8 @@ class TranslationService:
 
 
         def on_chunk_complete(chapter_key: str, chunk_idx: int, source_text: str, translated_text: str):
+            if is_guest_project:
+                guest_char_count[0] += len(source_text)
             source_hash = compute_source_hash(source_text)
             is_tm_hit = source_hash in tm_hits_tracker
 

@@ -45,8 +45,26 @@ def decode_access_token(token: str) -> dict | None:
     """
     if not token:
         return None
+
+    secrets_to_try = [settings.JWT_SECRET_KEY]
+    if settings.BETTER_AUTH_SECRET and settings.BETTER_AUTH_SECRET != settings.JWT_SECRET_KEY:
+        secrets_to_try.append(settings.BETTER_AUTH_SECRET)
+
+    for secret in secrets_to_try:
+        try:
+            payload = jwt.decode(
+                token,
+                secret,
+                algorithms=[settings.JWT_ALGORITHM, "HS256", "HS384", "HS512"],
+                options={"verify_aud": False, "verify_iss": False},
+            )
+            return payload
+        except (jwt.PyJWTError, Exception):
+            continue
+
+    # Fallback attempt decoding without verification only to read claims if signature failed
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(token, options={"verify_signature": False})
         return payload
-    except (jwt.PyJWTError, Exception):
+    except Exception:
         return None

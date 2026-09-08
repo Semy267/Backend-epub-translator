@@ -9,7 +9,13 @@ class ProjectRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def create(self, data: ProjectCreate, user_id: uuid.UUID | None = None) -> Project:
+    async def create(
+        self,
+        data: ProjectCreate,
+        user_id: uuid.UUID | None = None,
+        is_guest: bool = False,
+        expires_at=None,
+    ) -> Project:
         payload = data.model_dump()
         raw_key = payload.pop("api_key", None)
         from app.core.security_crypto import encrypt_credential
@@ -18,6 +24,10 @@ class ProjectRepository:
 
         if user_id:
             payload["user_id"] = user_id
+
+        payload["is_guest"] = is_guest
+        if expires_at:
+            payload["expires_at"] = expires_at
 
         project = Project(**payload)
         self.session.add(project)

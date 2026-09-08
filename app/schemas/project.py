@@ -43,6 +43,8 @@ class ProjectResponse(ProjectBase):
     epub_metadata: dict | None = None
     has_custom_api_key: bool = False
     masked_api_key: str | None = None
+    is_guest: bool = False
+    expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

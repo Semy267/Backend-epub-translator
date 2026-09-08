@@ -44,9 +44,19 @@ async def create_project(
     current_user: User | None = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_async_db),
 ):
+    from datetime import datetime, timezone, timedelta
     repo = ProjectRepository(db)
     user_id = current_user.id if current_user else None
-    project = await repo.create(data, user_id=user_id)
+
+    # Check if user is in Guest / Demo mode
+    is_guest = False
+    expires_at = None
+    if current_user:
+        if getattr(current_user, "is_anonymous", False) or getattr(current_user, "role", None) == "GUEST":
+            is_guest = True
+            expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.GUEST_PROJECT_EXPIRY_HOURS)
+
+    project = await repo.create(data, user_id=user_id, is_guest=is_guest, expires_at=expires_at)
     await db.commit()
     await db.refresh(project)
     return format_project_response(project)
