@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     # Better Auth & Guest Demo Rules
     BETTER_AUTH_SECRET: str = ""
     GUEST_TRANSLATION_CHAR_LIMIT: int = 5000
+    GUEST_MAX_FILE_SIZE_MB: int = 10
     GUEST_PROJECT_EXPIRY_HOURS: int = 24
     SUPERADMIN_EMAIL: str = "admin@epubtranslator.ai"
     SUPERADMIN_PASSWORD: str = "Admin12345!"

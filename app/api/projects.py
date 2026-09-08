@@ -48,13 +48,18 @@ async def create_project(
     repo = ProjectRepository(db)
     user_id = current_user.id if current_user else None
 
-    # Check if user is in Guest / Demo mode
-    is_guest = False
-    expires_at = None
-    if current_user:
-        if getattr(current_user, "is_anonymous", False) or getattr(current_user, "role", None) == "GUEST":
-            is_guest = True
-            expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.GUEST_PROJECT_EXPIRY_HOURS)
+    # Default to Guest mode unless explicitly authenticated as active Superadmin
+    is_superadmin = bool(
+        current_user
+        and getattr(current_user, "role", None) == "SUPERADMIN"
+        and not getattr(current_user, "is_anonymous", False)
+    )
+    is_guest = not is_superadmin
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(hours=settings.GUEST_PROJECT_EXPIRY_HOURS)
+        if is_guest
+        else None
+    )
 
     project = await repo.create(data, user_id=user_id, is_guest=is_guest, expires_at=expires_at)
     await db.commit()
@@ -140,6 +145,19 @@ async def upload_epub(project_id: uuid.UUID, file: UploadFile = File(...), db: A
         validate_epub_bytes(content, max_size_mb=settings.MAX_FILE_SIZE_MB)
     except InvalidEpubError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+    # Strict file size validation for Guest Demo
+    if project.is_guest:
+        max_bytes = settings.GUEST_MAX_FILE_SIZE_MB * 1024 * 1024
+        if len(content) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Ukuran file EPUB ({len(content) / (1024 * 1024):.1f} MB) melebihi batas "
+                    f"maksimal {settings.GUEST_MAX_FILE_SIZE_MB} MB untuk Mode Tamu (Guest Demo). "
+                    "Silakan login sebagai Superadmin untuk mengunggah file novel penuh tanpa batasan."
+                ),
+            )
 
     # Save to temp location
     temp_path = storage.save_temp(content, project_id)

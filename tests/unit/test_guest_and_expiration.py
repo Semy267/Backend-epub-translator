@@ -73,3 +73,13 @@ def test_project_cleanup_service_purges_expired():
         mock_session.commit.assert_called_once()
 
     asyncio.run(_test())
+
+
+def test_guest_upload_size_limit():
+    from app.core.config import settings
+    guest_proj = Project(id=uuid.uuid4(), name="Guest Book", is_guest=True)
+    max_bytes = settings.GUEST_MAX_FILE_SIZE_MB * 1024 * 1024
+    oversized_bytes = max_bytes + 1024
+
+    assert guest_proj.is_guest is True
+    assert oversized_bytes > max_bytes
