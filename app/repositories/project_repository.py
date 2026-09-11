@@ -44,11 +44,11 @@ class ProjectRepository:
     async def list_all(
         self, user_id: uuid.UUID | None = None, limit: int = 100, offset: int = 0
     ) -> list[Project]:
+        if user_id is None:
+            return []
         clamped_limit = min(max(1, limit), 100)
         clamped_offset = max(0, offset)
-        stmt = select(Project)
-        if user_id:
-            stmt = stmt.where(Project.user_id == user_id)
+        stmt = select(Project).where(Project.user_id == user_id)
         stmt = stmt.order_by(Project.created_at.desc()).limit(clamped_limit).offset(clamped_offset)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

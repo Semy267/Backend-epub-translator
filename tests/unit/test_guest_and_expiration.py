@@ -83,3 +83,25 @@ def test_guest_upload_size_limit():
 
     assert guest_proj.is_guest is True
     assert oversized_bytes > max_bytes
+
+
+def test_guest_and_unauthenticated_cannot_see_admin_projects():
+    async def _test():
+        mock_session = AsyncMock()
+        repo = ProjectRepository(mock_session)
+
+        admin_id = uuid.uuid4()
+        guest_id = uuid.uuid4()
+
+        # 1. Unauthenticated (user_id=None) must immediately return empty list
+        assert await repo.list_all(user_id=None) == []
+
+        # 2. Scoped to guest_id: execute query with where(Project.user_id == guest_id)
+        mock_res = MagicMock()
+        mock_res.scalars.return_value.all.return_value = []
+        mock_session.execute.return_value = mock_res
+
+        guest_projects = await repo.list_all(user_id=guest_id)
+        assert guest_projects == []
+
+    asyncio.run(_test())

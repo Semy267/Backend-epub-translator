@@ -74,9 +74,10 @@ async def list_projects(
     current_user: User | None = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_async_db),
 ):
+    if not current_user:
+        return []
     repo = ProjectRepository(db)
-    user_id = current_user.id if current_user else None
-    projects = await repo.list_all(user_id=user_id, limit=limit, offset=offset)
+    projects = await repo.list_all(user_id=current_user.id, limit=limit, offset=offset)
     return [format_project_response(p) for p in projects]
 
 
@@ -86,9 +87,10 @@ async def get_project(
     current_user: User | None = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_async_db),
 ):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
-    user_id = current_user.id if current_user else None
-    project = await repo.get_by_id(project_id, user_id=user_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     return format_project_response(project)
@@ -101,9 +103,10 @@ async def update_project(
     current_user: User | None = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_async_db),
 ):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
-    user_id = current_user.id if current_user else None
-    project = await repo.get_by_id(project_id, user_id=user_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -119,9 +122,10 @@ async def delete_project(
     current_user: User | None = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_async_db),
 ):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
-    user_id = current_user.id if current_user else None
-    project = await repo.get_by_id(project_id, user_id=user_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     if project.source_file_path:
@@ -133,10 +137,17 @@ async def delete_project(
 
 
 @router.post("/{project_id}/upload", response_model=ProjectResponse)
-async def upload_epub(project_id: uuid.UUID, file: UploadFile = File(...), db: AsyncSession = Depends(get_async_db)):
+async def upload_epub(
+    project_id: uuid.UUID,
+    file: UploadFile = File(...),
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
     chapter_repo = ChapterRepository(db)
-    project = await repo.get_by_id(project_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -211,9 +222,15 @@ async def upload_epub(project_id: uuid.UUID, file: UploadFile = File(...), db: A
 
 
 @router.get("/{project_id}/chapters", response_model=list[ChapterResponse])
-async def list_chapters(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def list_chapters(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -222,9 +239,16 @@ async def list_chapters(project_id: uuid.UUID, db: AsyncSession = Depends(get_as
 
 
 @router.get("/{project_id}/chapters/{chapter_id}/preview", response_model=ChapterPreviewResponse)
-async def preview_chapter(project_id: uuid.UUID, chapter_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def preview_chapter(
+    project_id: uuid.UUID,
+    chapter_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -258,9 +282,15 @@ async def preview_chapter(project_id: uuid.UUID, chapter_id: uuid.UUID, db: Asyn
 
 
 @router.get("/{project_id}/download")
-async def download_translated_epub(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def download_translated_epub(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -277,11 +307,17 @@ async def download_translated_epub(project_id: uuid.UUID, db: AsyncSession = Dep
 
 
 @router.post("/{project_id}/recompile", response_model=ProjectResponse)
-async def recompile_project_epub(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def recompile_project_epub(
+    project_id: uuid.UUID,
+    current_user: User | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if not current_user:
+        raise HTTPException(status_code=404, detail="Project not found")
     import asyncio
     from app.services.epub_recompiler import EpubRecompiler
     repo = ProjectRepository(db)
-    project = await repo.get_by_id(project_id)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
