@@ -30,13 +30,13 @@ from app.services.project_cleanup_service import ProjectCleanupService
 
 
 async def seed_superadmin():
-    """Ensures a default Superadmin account exists on startup."""
+    """Ensures a default Superadmin account exists on startup and adopts orphan projects."""
     if not settings.SUPERADMIN_EMAIL or not settings.SUPERADMIN_PASSWORD:
         return
     async with AsyncSessionLocal() as session:
         repo = UserRepository(session)
-        existing = await repo.get_by_email(settings.SUPERADMIN_EMAIL)
-        if not existing:
+        admin = await repo.get_by_email(settings.SUPERADMIN_EMAIL)
+        if not admin:
             logger.info("Seeding default Superadmin user: %s", settings.SUPERADMIN_EMAIL)
             admin = User(
                 email=settings.SUPERADMIN_EMAIL,
@@ -47,6 +47,20 @@ async def seed_superadmin():
                 is_anonymous=False,
             )
             session.add(admin)
+            await session.commit()
+            await session.refresh(admin)
+
+        # Reassign any legacy orphan projects (user_id is None) to Superadmin
+        from sqlalchemy import update
+        from app.models.project import Project
+        stmt = (
+            update(Project)
+            .where(Project.user_id.is_(None))
+            .values(user_id=admin.id, is_guest=False, expires_at=None)
+        )
+        result = await session.execute(stmt)
+        if result.rowcount > 0:
+            logger.info("Reassigned %d legacy orphan project(s) to superadmin (%s)", result.rowcount, admin.email)
             await session.commit()
 
 
