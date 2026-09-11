@@ -217,3 +217,55 @@ def test_semantic_tm_service_limit_clamping():
     tm_service = SemanticTMService()
     # Test query_text empty returns empty list without error
     assert tm_service.find_similar(None, None, "en", "id", "") == []
+
+
+# ---------------------------------------------------------------------------
+# 7. Strict CORS Whitelist & Origin Isolation Tests
+# ---------------------------------------------------------------------------
+
+def test_strict_cors_whitelist_policy():
+    client = TestClient(app)
+
+    # 1. Official production Vercel domain must be allowed
+    resp_prod = client.options(
+        "/api/auth/guest",
+        headers={
+            "Origin": "https://frontend-epub-translator-ten.vercel.app",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp_prod.status_code == 200
+    assert resp_prod.headers.get("access-control-allow-origin") == "https://frontend-epub-translator-ten.vercel.app"
+    assert resp_prod.headers.get("access-control-allow-credentials") == "true"
+
+    # 2. Localhost frontend must be allowed
+    resp_local = client.options(
+        "/api/auth/guest",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp_local.status_code == 200
+    assert resp_local.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    # 3. Vercel preview deployment for this project must be allowed
+    resp_preview = client.options(
+        "/api/auth/guest",
+        headers={
+            "Origin": "https://frontend-epub-translator-git-feat-semy.vercel.app",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp_preview.status_code == 200
+
+    # 4. Malicious third-party origin must be strictly rejected (400 Disallowed CORS origin)
+    resp_malicious = client.options(
+        "/api/auth/guest",
+        headers={
+            "Origin": "https://malicious-phishing-site.com",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp_malicious.status_code == 400
+    assert resp_malicious.headers.get("access-control-allow-origin") is None

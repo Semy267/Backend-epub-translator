@@ -102,14 +102,27 @@ class Settings(BaseSettings):
     SUPERADMIN_PASSWORD: str = "Admin12345!"
 
 
-    # CORS Whitelist (defaults to "*" allowing any origin, or comma-separated origins)
-    ALLOWED_ORIGINS: str = "*"
+    # Strict CORS Whitelist
+    ALLOWED_ORIGINS: str = (
+        "https://frontend-epub-translator-ten.vercel.app,"
+        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
+    )
+    ALLOWED_ORIGIN_REGEX: str = r"^https:\/\/frontend-epub-translator.*\.vercel\.app$"
 
     def get_allowed_origins(self) -> list[str]:
-        """Returns parsed list of allowed CORS origins."""
-        if not self.ALLOWED_ORIGINS or self.ALLOWED_ORIGINS.strip() == "*":
-            return ["*"]
-        return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+        """Returns parsed list of allowed CORS origins with normalized trailing slashes."""
+        if not self.ALLOWED_ORIGINS:
+            return [
+                "https://frontend-epub-translator-ten.vercel.app",
+                "http://localhost:3000",
+                "http://localhost:5173",
+            ]
+        origins = []
+        for o in self.ALLOWED_ORIGINS.split(","):
+            cleaned = o.strip().rstrip("/")
+            if cleaned and cleaned != "*":
+                origins.append(cleaned)
+        return origins
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent.parent / ".env"),
