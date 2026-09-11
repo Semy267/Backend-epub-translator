@@ -120,6 +120,20 @@ async def import_glossary(
         raise HTTPException(status_code=404, detail="Project not found")
 
     content_bytes = await file.read()
+    MAX_IMPORT_BYTES = 25 * 1024 * 1024  # 25 MB limit
+    if len(content_bytes) > MAX_IMPORT_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Ukuran file import ({len(content_bytes) / (1024*1024):.1f} MB) melebihi batas maksimal 25 MB",
+        )
+
+    # XML Entity Expansion defense
+    if b"<!ENTITY" in content_bytes.upper():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Security error: Prohibited XML <!ENTITY declaration detected",
+        )
+
     filename = file.filename or ""
 
     text = content_bytes.decode("utf-8-sig", errors="replace")

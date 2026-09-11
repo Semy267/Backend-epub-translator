@@ -1,8 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_async_db
 from app.core.security_auth import create_access_token
 from app.core.deps import get_current_user
+from app.core.rate_limiter import limiter, get_real_client_ip
+from app.core.login_guard import login_guard
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserResponse, TokenResponse
 from app.repositories.user_repository import UserRepository
@@ -11,7 +14,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(data: UserCreate, db: AsyncSession = Depends(get_async_db)):
+@limiter.limit("3/minute")
+async def register(request: Request, data: UserCreate, db: AsyncSession = Depends(get_async_db)):
     repo = UserRepository(db)
     existing = await repo.get_by_email(data.email)
     if existing:
@@ -33,13 +37,38 @@ async def register(data: UserCreate, db: AsyncSession = Depends(get_async_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(data: UserLogin, db: AsyncSession = Depends(get_async_db)):
+@limiter.limit("5/minute")
+async def login(request: Request, data: UserLogin, db: AsyncSession = Depends(get_async_db)):
+    client_ip = get_real_client_ip(request)
+
+    # 1. Check if account or IP is locked out
+    locked, remaining_seconds = login_guard.is_locked(data.email, client_ip)
+    if locked:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Akun atau alamat IP Anda terkunci sementara karena terlalu banyak percobaan login yang gagal. "
+                f"Silakan coba lagi dalam {remaining_seconds} detik."
+            ),
+            headers={"Retry-After": str(remaining_seconds)},
+        )
+
     repo = UserRepository(db)
     user = await repo.authenticate(data.email, data.password)
     if not user:
+        now_locked, attempts_or_secs = login_guard.record_failure(data.email, client_ip)
+        if now_locked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Terlalu banyak percobaan login yang gagal. Akun/IP Anda telah dikunci sementara selama "
+                    f"{attempts_or_secs // 60} menit."
+                ),
+                headers={"Retry-After": str(attempts_or_secs)},
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
+            detail=f"Email atau password salah. Sisa percobaan sebelum akun terkunci: {attempts_or_secs}.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -48,6 +77,9 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_async_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is inactive",
         )
+
+    # Authentication successful, reset failure counter
+    login_guard.record_success(data.email, client_ip)
 
     token = create_access_token(
         data={
@@ -65,9 +97,9 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_async_db)):
 
 
 @router.post("/guest", response_model=TokenResponse)
-async def guest_login(db: AsyncSession = Depends(get_async_db)):
+@limiter.limit("5/hour")
+async def guest_login(request: Request, db: AsyncSession = Depends(get_async_db)):
     """Creates or returns an ephemeral anonymous guest session for portfolio demos."""
-    import uuid
     guest_id = uuid.uuid4()
     guest_email = f"guest_{str(guest_id)[:8]}@guest.example.com"
     guest_user = User(

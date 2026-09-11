@@ -36,19 +36,74 @@ def validate_epub_bytes(content: bytes, max_size_mb: int = 100) -> None:
         raise InvalidEpubError("Uploaded file is not a valid ZIP archive (invalid magic bytes)")
 
 
+def safe_parse_xml(xml_content: bytes | str) -> ET.Element:
+    """
+    Parses XML data securely with defensive protections against:
+    - XML Entity Expansion (Billion Laughs / quadratic blowup attacks via <!ENTITY)
+    - Malicious external DTD subsets
+    """
+    raw_bytes = xml_content.encode("utf-8") if isinstance(xml_content, str) else xml_content
+    upper = raw_bytes.upper()
+
+    if b"<!ENTITY" in upper:
+        raise InvalidEpubError("Security error: Prohibited XML <!ENTITY declaration detected (potential entity expansion attack)")
+
+    if b"<!DOCTYPE" in upper and b"[" in upper:
+        doctype_start = upper.find(b"<!DOCTYPE")
+        bracket_pos = upper.find(b"[", doctype_start)
+        doctype_end = upper.find(b">", doctype_start)
+        if bracket_pos != -1 and (doctype_end == -1 or bracket_pos < doctype_end):
+            raise InvalidEpubError("Security error: Custom internal DTD entity definitions are prohibited in XML content")
+
+    try:
+        return ET.fromstring(raw_bytes)
+    except ET.ParseError as e:
+        raise InvalidEpubError("Invalid XML format inside EPUB file") from e
+
+
 class EpubParser:
     """
-    Lightweight read-only EPUB parser.
+    Lightweight read-only EPUB parser with strict security hardening.
+    Protects against Zip Slip, Decompression/Zip Bombs, and XML Entity Expansion attacks.
     Uses standard library zipfile and ElementTree ONLY. Zero dependency on epub_translator.
     """
+
+    MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MB max uncompressed archive size
+    MAX_COMPRESSION_RATIO = 100.0  # Max 100:1 compression ratio
+    MAX_ARCHIVE_ENTRIES = 5000  # Max number of entries inside archive
 
     def parse(self, epub_path: Path) -> EpubInfo:
         try:
             with zipfile.ZipFile(epub_path, "r") as zf:
-                # Check for zip traversal vulnerabilities
-                for name in zf.namelist():
+                infolist = zf.infolist()
+                if len(infolist) > self.MAX_ARCHIVE_ENTRIES:
+                    raise InvalidEpubError(
+                        f"Security error: Archive contains too many files ({len(infolist)} > {self.MAX_ARCHIVE_ENTRIES})"
+                    )
+
+                total_uncompressed = 0
+                for info in infolist:
+                    name = info.filename
+                    # 1. Zip Slip path traversal check
                     if ".." in name or name.startswith("/") or name.startswith("\\"):
                         raise InvalidEpubError(f"Security error: ZIP path traversal detected in {name}")
+
+                    # 2. Cumulative uncompressed size check (Decompression Bomb protection)
+                    total_uncompressed += info.file_size
+                    if total_uncompressed > self.MAX_UNCOMPRESSED_BYTES:
+                        raise InvalidEpubError(
+                            f"Security error: Total uncompressed size ({total_uncompressed / (1024*1024):.1f} MB) "
+                            f"exceeds maximum allowed limit of {self.MAX_UNCOMPRESSED_BYTES / (1024*1024):.0f} MB"
+                        )
+
+                    # 3. Per-file compression ratio check (Zip Bomb protection)
+                    if info.compress_size > 0 and info.file_size > 1024 * 1024:
+                        ratio = info.file_size / info.compress_size
+                        if ratio > self.MAX_COMPRESSION_RATIO:
+                            raise InvalidEpubError(
+                                f"Security error: Suspicious compression ratio ({ratio:.1f}x) in {name}, "
+                                "possible Zip Bomb attack detected"
+                            )
 
                 opf_path = self._find_opf(zf)
                 metadata = self._parse_metadata(zf, opf_path)
@@ -65,7 +120,7 @@ class EpubParser:
         except KeyError as e:
             raise InvalidEpubError("Missing META-INF/container.xml in EPUB archive") from e
 
-        root = ET.fromstring(container_xml)
+        root = safe_parse_xml(container_xml)
         root_file = root.find(".//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile")
         if root_file is None or "full-path" not in root_file.attrib:
             raise InvalidEpubError("Invalid container.xml structure: rootfile full-path not found")
@@ -74,7 +129,7 @@ class EpubParser:
 
     def _parse_metadata(self, zf: zipfile.ZipFile, opf_path: str) -> EpubMetadata:
         opf_data = zf.read(opf_path)
-        root = ET.fromstring(opf_data)
+        root = safe_parse_xml(opf_data)
 
         # Namespaces
         dc_ns = "{http://purl.org/dc/elements/1.1/}"
@@ -92,7 +147,7 @@ class EpubParser:
     def _parse_spine(self, zf: zipfile.ZipFile, opf_path: str) -> list[ChapterInfo]:
         opf_dir = Path(opf_path).parent
         opf_data = zf.read(opf_path)
-        root = ET.fromstring(opf_data)
+        root = safe_parse_xml(opf_data)
 
         # Strip namespace for easier parsing
         manifest_items: dict[str, tuple[str, str]] = {}
@@ -132,7 +187,7 @@ class EpubParser:
     def _extract_chapter_title(self, zf: zipfile.ZipFile, chapter_path: str, default_num: int) -> str:
         try:
             content = zf.read(chapter_path)
-            root = ET.fromstring(content)
+            root = safe_parse_xml(content)
             for h in ["h1", "h2", "h3", "title"]:
                 elem = root.find(f".//{{*}}{h}")
                 if elem is not None and elem.text and elem.text.strip():

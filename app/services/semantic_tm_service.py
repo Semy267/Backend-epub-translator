@@ -90,6 +90,11 @@ class SemanticTMService:
         if not query_text or not query_text.strip():
             return []
 
+        # Clamp limit to prevent excessive memory/query load (DoS protection)
+        limit = min(max(1, int(limit)), 50)
+        source_language = source_language.strip()[:20]
+        target_language = target_language.strip()[:20]
+
         query_vec = self.embedding_service.generate_embedding(query_text)
 
         # 1. Attempt native PGVector SQL search if dialect is postgresql

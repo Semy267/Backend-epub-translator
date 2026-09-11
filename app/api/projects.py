@@ -1,5 +1,5 @@
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
@@ -69,8 +69,8 @@ async def create_project(
 
 @router.get("", response_model=list[ProjectResponse])
 async def list_projects(
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(default=50, ge=1, le=100, description="Max items to return (1-100)"),
+    offset: int = Query(default=0, ge=0, description="Offset for pagination"),
     current_user: User | None = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_async_db),
 ):

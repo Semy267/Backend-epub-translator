@@ -40,8 +40,9 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
 
 def decode_access_token(token: str) -> dict | None:
     """
-    Decodes and validates a signed JWT access token.
-    Returns payload dictionary or None if invalid/expired.
+    Decodes and validates a cryptographically signed JWT access token.
+    Returns payload dictionary or None if invalid/expired/tampered.
+    Strictly verifies cryptographic signature and expiration.
     """
     if not token:
         return None
@@ -50,21 +51,29 @@ def decode_access_token(token: str) -> dict | None:
     if settings.BETTER_AUTH_SECRET and settings.BETTER_AUTH_SECRET != settings.JWT_SECRET_KEY:
         secrets_to_try.append(settings.BETTER_AUTH_SECRET)
 
+    allowed_algorithms = list(set([settings.JWT_ALGORITHM, "HS256", "HS384", "HS512"]))
+
     for secret in secrets_to_try:
         try:
             payload = jwt.decode(
                 token,
                 secret,
-                algorithms=[settings.JWT_ALGORITHM, "HS256", "HS384", "HS512"],
-                options={"verify_aud": False, "verify_iss": False},
+                algorithms=allowed_algorithms,
+                options={
+                    "verify_signature": True,
+                    "verify_exp": True,
+                    "verify_aud": False,
+                    "verify_iss": False,
+                },
             )
             return payload
-        except (jwt.PyJWTError, Exception):
+        except jwt.ExpiredSignatureError:
+            # Token is expired; immediately reject
+            return None
+        except jwt.PyJWTError:
+            # Signature or decoding failure with this secret; try next
+            continue
+        except Exception:
             continue
 
-    # Fallback attempt decoding without verification only to read claims if signature failed
-    try:
-        payload = jwt.decode(token, options={"verify_signature": False})
-        return payload
-    except Exception:
-        return None
+    return None

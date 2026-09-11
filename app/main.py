@@ -3,7 +3,10 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
+from app.core.rate_limiter import limiter, rate_limit_exceeded_handler
+from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.core.socketio_app import socket_app
 from app.api.projects import router as projects_router
 from app.api.jobs import router as jobs_router
@@ -100,12 +103,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# 1. SlowAPI Rate Limiter state & error handler
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
+# 2. Defensive HTTP Security Headers Middleware
+app.add_middleware(SecurityHeadersMiddleware)
+
+# 3. Strict Whitelisted CORS Middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.get_allowed_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

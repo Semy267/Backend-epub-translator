@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 
 
 class UserBase(BaseModel):
@@ -10,6 +10,21 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        if len(v) < 8:
+            raise ValueError("Password harus memiliki panjang minimal 8 karakter")
+        if len(v) > 128:
+            raise ValueError("Password melebihi batas maksimal 128 karakter")
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password harus mengandung setidaknya satu huruf besar (uppercase)")
+        if not any(c.islower() for c in v):
+            raise ValueError("Password harus mengandung setidaknya satu huruf kecil (lowercase)")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password harus mengandung setidaknya satu angka")
+        return v
 
 
 class UserLogin(BaseModel):

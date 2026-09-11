@@ -102,6 +102,17 @@ class Settings(BaseSettings):
     SUPERADMIN_PASSWORD: str = "Admin12345!"
 
 
+    # CORS Whitelist
+    ALLOWED_ORIGINS: str = (
+        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
+    )
+
+    def get_allowed_origins(self) -> list[str]:
+        """Returns parsed list of allowed CORS origins."""
+        if not self.ALLOWED_ORIGINS:
+            return ["http://localhost:3000", "http://localhost:5173"]
+        return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent.parent / ".env"),
         env_file_encoding="utf-8",
