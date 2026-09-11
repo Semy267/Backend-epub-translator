@@ -260,3 +260,82 @@ def render_all_projects_progress(projects: list[dict[str, Any]]) -> str:
     messages.append("\n💡 <i>Ketik /projects untuk melihat daftar lengkap dan shortcut buku.</i>")
     return "\n".join(messages)
 
+
+def render_projects_keyboard(projects: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    Renders an interactive Inline Keyboard for the projects list.
+    Each project is a clickable button that transitions the message into project detail view.
+    """
+    keyboard: list[list[dict[str, str]]] = []
+
+    status_emojis = {
+        "TRANSLATING": "🔄",
+        "COMPLETED": "✅",
+        "FAILED": "⚠️",
+        "READY": "⏳",
+        "QUEUED": "⏱️",
+    }
+
+    for idx, p in enumerate(projects, start=1):
+        status = p.get("status", "READY")
+        emoji = status_emojis.get(status, "📖")
+        title = str(p.get("title") or f"Buku {idx}").strip()
+        progress_val = float(p.get("progress", 0.0))
+        pct = progress_val * 100.0 if progress_val <= 1.0 else progress_val
+        pct = max(0.0, min(100.0, pct))
+
+        # Truncate title for button readability
+        display_title = title if len(title) <= 24 else f"{title[:21]}..."
+        button_text = f"{emoji} {display_title} ({pct:.0f}%)"
+
+        keyboard.append([
+            {"text": button_text, "callback_data": f"proj:{p['id']}"}
+        ])
+
+    # Bottom utility buttons
+    bottom_row = [
+        {"text": "🔄 Refresh List", "callback_data": "cmd:projects"},
+        {"text": "📊 Semua Progres", "callback_data": "cmd:all_progress"},
+    ]
+    keyboard.append(bottom_row)
+
+    return {"inline_keyboard": keyboard}
+
+
+def render_project_detail_keyboard(p_data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Renders action buttons for the single project detail view.
+    Includes Refresh, Retry (if applicable), and Back to List.
+    """
+    proj_id = str(p_data.get("id", ""))
+    status = p_data.get("status", "READY")
+    failed_count = p_data.get("failed_chapters_count", 0)
+
+    action_row: list[dict[str, str]] = [
+        {"text": "🔄 Refresh Progres", "callback_data": f"proj:{proj_id}"}
+    ]
+
+    # Show retry button if not currently translating and either failed or has failed chapters
+    if status in ["FAILED", "CANCELLED"] or failed_count > 0:
+        action_row.append({"text": "⚡ Retry Gagal", "callback_data": f"retry:{proj_id}"})
+    elif status == "READY":
+        action_row.append({"text": "🚀 Mulai Translasi", "callback_data": f"retry:{proj_id}"})
+
+    keyboard: list[list[dict[str, str]]] = [
+        action_row,
+        [{"text": "⬅️ Kembali ke Daftar Proyek", "callback_data": "cmd:projects"}],
+    ]
+    return {"inline_keyboard": keyboard}
+
+
+def render_all_progress_keyboard() -> dict[str, Any]:
+    """Renders keyboard for all projects progress view."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🔄 Refresh Status", "callback_data": "cmd:all_progress"},
+                {"text": "⬅️ Daftar Proyek", "callback_data": "cmd:projects"},
+            ]
+        ]
+    }
+

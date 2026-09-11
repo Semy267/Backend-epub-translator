@@ -15,13 +15,21 @@ from app.core.database import AsyncSessionLocal
 from app.models.chapter import Chapter
 from app.models.project import Project
 from app.models.translation_job import TranslationJob
-from app.notifications.telegram import send_telegram_message
+from app.notifications.telegram import (
+    send_telegram_message,
+    edit_telegram_message,
+    answer_telegram_callback,
+    set_telegram_commands,
+)
 from app.notifications.templates import (
     render_all_projects_progress,
     render_help_message,
     render_projects_list_message,
     render_single_project_progress,
     slugify_title,
+    render_projects_keyboard,
+    render_project_detail_keyboard,
+    render_all_progress_keyboard,
 )
 from app.services.job_service import JobService
 from app.schemas.run import RetryFailedChaptersRequest
@@ -227,8 +235,159 @@ class TelegramBotService:
         return results
 
     @classmethod
+    async def handle_callback_query(cls, cb: dict[str, Any], bot_token: str | None = None) -> bool:
+        """
+        Handles interactive button presses (callback_query) in Telegram.
+        Dynamically morphs the message into project detail or project list.
+        """
+        callback_id = cb.get("id")
+        data = cb.get("data", "").strip()
+        message = cb.get("message") or {}
+        chat = message.get("chat") or {}
+        chat_id = chat.get("id")
+        message_id = message.get("message_id")
+
+        if not callback_id or not chat_id or not message_id:
+            return False
+
+        token = bot_token or settings.TELEGRAM_BOT_TOKEN
+
+        # Always acknowledge callback to dismiss Telegram client loading spinner
+        await answer_telegram_callback(callback_query_id=callback_id, bot_token=token)
+
+        async with AsyncSessionLocal() as session:
+            # 1. Detail project view: proj:<uuid>
+            if data.startswith("proj:"):
+                proj_id = data.split(":", 1)[1].strip()
+                projects_data = await cls.get_projects_data(session)
+                p_data = next((p for p in projects_data if p["id"] == proj_id), None)
+                if not p_data:
+                    project = await cls.resolve_project(session, proj_id)
+                    if project:
+                        p_data = next((p for p in projects_data if p["id"] == str(project.id)), None)
+
+                if p_data:
+                    text = render_single_project_progress(p_data)
+                    markup = render_project_detail_keyboard(p_data)
+                else:
+                    text = "❌ Proyek tidak ditemukan atau telah dihapus."
+                    markup = render_all_progress_keyboard()
+
+                return await edit_telegram_message(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=text,
+                    reply_markup=markup,
+                    bot_token=token,
+                )
+
+            # 2. Return to project list: cmd:projects
+            elif data == "cmd:projects":
+                projects_data = await cls.get_projects_data(session)
+                text = render_projects_list_message(projects_data)
+                markup = render_projects_keyboard(projects_data)
+                return await edit_telegram_message(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=text,
+                    reply_markup=markup,
+                    bot_token=token,
+                )
+
+            # 3. View all projects progress: cmd:all_progress
+            elif data == "cmd:all_progress":
+                projects_data = await cls.get_projects_data(session)
+                text = render_all_projects_progress(projects_data)
+                markup = render_all_progress_keyboard()
+                return await edit_telegram_message(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=text,
+                    reply_markup=markup,
+                    bot_token=token,
+                )
+
+            # 4. Trigger Retry via button: retry:<uuid>
+            elif data.startswith("retry:"):
+                proj_id = data.split(":", 1)[1].strip()
+                project = await cls.resolve_project(session, proj_id)
+                if not project:
+                    await answer_telegram_callback(
+                        callback_query_id=callback_id,
+                        text="❌ Proyek tidak ditemukan.",
+                        show_alert=True,
+                        bot_token=token,
+                    )
+                    return False
+
+                if project.status in ["TRANSLATING", "QUEUED"]:
+                    await answer_telegram_callback(
+                        callback_query_id=callback_id,
+                        text="⚠️ Proyek sedang berjalan aktif.",
+                        show_alert=True,
+                        bot_token=token,
+                    )
+                else:
+                    job_service = JobService(session)
+                    try:
+                        failed_count = (
+                            await session.execute(
+                                select(func.count(Chapter.id)).where(
+                                    Chapter.project_id == project.id,
+                                    Chapter.status.in_(["FAILED", "REFUSED"]),
+                                )
+                            )
+                        ).scalar_one() or 0
+
+                        if failed_count > 0:
+                            await job_service.enqueue_retry_failed(
+                                project_id=project.id,
+                                request=RetryFailedChaptersRequest(chapter_ids=None),
+                            )
+                        else:
+                            await job_service.start_job(project_id=project.id)
+
+                        await answer_telegram_callback(
+                            callback_query_id=callback_id,
+                            text="🚀 Translasi dimulai di background!",
+                            show_alert=False,
+                            bot_token=token,
+                        )
+                    except Exception as e:
+                        logger.error("Error retrying project via button: %s", e)
+                        await answer_telegram_callback(
+                            callback_query_id=callback_id,
+                            text=f"❌ Gagal: {str(e)[:50]}",
+                            show_alert=True,
+                            bot_token=token,
+                        )
+
+                # Re-fetch & edit message with updated project status
+                projects_data = await cls.get_projects_data(session)
+                p_data = next((p for p in projects_data if p["id"] == str(project.id)), None)
+                if p_data:
+                    text = render_single_project_progress(p_data)
+                    markup = render_project_detail_keyboard(p_data)
+                    return await edit_telegram_message(
+                        chat_id=chat_id,
+                        message_id=message_id,
+                        text=text,
+                        reply_markup=markup,
+                        bot_token=token,
+                    )
+                return True
+
+        return False
+
+    @classmethod
     async def handle_update(cls, update: dict[str, Any], bot_token: str | None = None) -> bool:
         """Processes a single update object received from webhook or getUpdates."""
+        # 1. Handle interactive button clicks (callback_query)
+        callback_query = update.get("callback_query")
+        if callback_query:
+            return await cls.handle_callback_query(callback_query, bot_token=bot_token)
+
+        # 2. Handle text messages
         message = update.get("message") or update.get("edited_message")
         if not message:
             return False
@@ -248,18 +407,38 @@ class TelegramBotService:
         async with AsyncSessionLocal() as session:
             if action == "help":
                 reply = render_help_message(chat_id=chat_id)
+                help_markup = {
+                    "inline_keyboard": [
+                        [
+                            {"text": "📚 Buka Daftar Proyek", "callback_data": "cmd:projects"},
+                            {"text": "📊 Status Progres", "callback_data": "cmd:all_progress"},
+                        ]
+                    ]
+                }
+                return await send_telegram_message(
+                    chat_id=chat_id, text=reply, bot_token=token, reply_markup=help_markup
+                )
 
             elif action == "projects":
                 projects_data = await cls.get_projects_data(session)
                 reply = render_projects_list_message(projects_data)
+                markup = render_projects_keyboard(projects_data)
+                return await send_telegram_message(
+                    chat_id=chat_id, text=reply, bot_token=token, reply_markup=markup
+                )
 
             elif action == "all_progress":
                 projects_data = await cls.get_projects_data(session)
                 reply = render_all_projects_progress(projects_data)
+                markup = render_all_progress_keyboard()
+                return await send_telegram_message(
+                    chat_id=chat_id, text=reply, bot_token=token, reply_markup=markup
+                )
 
             elif action == "project_progress":
                 if not query:
                     reply = "⚠️ Mohon sebutkan nama atau nomor proyek. Contoh: <code>/p1 progress</code> atau <code>/projects</code>"
+                    return await send_telegram_message(chat_id=chat_id, text=reply, bot_token=token)
                 else:
                     project = await cls.resolve_project(session, query)
                     if not project:
@@ -267,13 +446,19 @@ class TelegramBotService:
                             f"❌ Proyek dengan nama/kode <code>{html.escape(query)}</code> tidak ditemukan.\n\n"
                             "💡 Ketik <code>/projects</code> untuk melihat daftar nama dan shortcut buku yang tersedia."
                         )
+                        return await send_telegram_message(chat_id=chat_id, text=reply, bot_token=token)
                     else:
                         projects_data = await cls.get_projects_data(session)
                         p_data = next((p for p in projects_data if p["id"] == str(project.id)), None)
                         if p_data:
                             reply = render_single_project_progress(p_data)
+                            markup = render_project_detail_keyboard(p_data)
+                            return await send_telegram_message(
+                                chat_id=chat_id, text=reply, bot_token=token, reply_markup=markup
+                            )
                         else:
                             reply = f"📖 <b>{html.escape(project.name)}</b>\nStatus: <code>{project.status}</code>"
+                            return await send_telegram_message(chat_id=chat_id, text=reply, bot_token=token)
 
             elif action == "retry":
                 if not query:
@@ -350,6 +535,13 @@ class TelegramBotService:
             return
 
         logger.info("Starting Telegram Bot long-polling worker...")
+
+        # 1. Register command menu with Telegram API on startup
+        try:
+            await set_telegram_commands(bot_token=bot_token)
+        except Exception as cmd_err:
+            logger.warning("Failed to register Telegram bot commands: %s", cmd_err)
+
         offset = 0
         url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
 

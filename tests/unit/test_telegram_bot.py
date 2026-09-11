@@ -9,7 +9,10 @@ from app.notifications.templates import (
     render_projects_list_message,
     render_single_project_progress,
     slugify_title,
+    render_projects_keyboard,
+    render_project_detail_keyboard,
 )
+from app.notifications.telegram import set_telegram_commands
 from app.services.telegram_bot_service import TelegramBotService
 from app.models.project import Project
 
@@ -223,5 +226,170 @@ def test_handle_update_help():
             call_args = mock_send.call_args[1]
             assert call_args["chat_id"] == 12345
             assert "Selamat datang di AI EPUB Translator Bot!" in call_args["text"]
+
+    asyncio.run(_test())
+
+
+def test_render_projects_keyboard():
+    projects_data = [
+        {"id": "proj-1", "title": "Overlord Vol 1", "status": "TRANSLATING", "progress": 0.45},
+        {"id": "proj-2", "title": "Mushoku Tensei", "status": "COMPLETED", "progress": 1.0},
+    ]
+
+    kb = render_projects_keyboard(projects_data)
+    assert "inline_keyboard" in kb
+    rows = kb["inline_keyboard"]
+    # 2 projects + 1 utility row
+    assert len(rows) == 3
+    assert rows[0][0]["text"] == "🔄 Overlord Vol 1 (45%)"
+    assert rows[0][0]["callback_data"] == "proj:proj-1"
+    assert rows[1][0]["text"] == "✅ Mushoku Tensei (100%)"
+    assert rows[1][0]["callback_data"] == "proj:proj-2"
+    assert rows[2][0]["callback_data"] == "cmd:projects"
+    assert rows[2][1]["callback_data"] == "cmd:all_progress"
+
+
+def test_render_project_detail_keyboard():
+    p_data = {
+        "id": "proj-123",
+        "status": "FAILED",
+        "failed_chapters_count": 2,
+    }
+    kb = render_project_detail_keyboard(p_data)
+    rows = kb["inline_keyboard"]
+    assert len(rows) == 2
+    # Row 1 has Refresh and Retry
+    assert rows[0][0]["callback_data"] == "proj:proj-123"
+    assert rows[0][1]["callback_data"] == "retry:proj-123"
+    # Row 2 has Back
+    assert rows[1][0]["callback_data"] == "cmd:projects"
+    assert "Kembali" in rows[1][0]["text"]
+
+
+def test_set_telegram_commands():
+    async def _test():
+        with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_post.return_value = mock_resp
+
+            ok = await set_telegram_commands(bot_token="test-token-123")
+            assert ok is True
+            mock_post.assert_called_once()
+            url = mock_post.call_args[0][0]
+            assert "setMyCommands" in url
+            payload = mock_post.call_args[1]["json"]
+            cmds = [c["command"] for c in payload["commands"]]
+            assert "projects" in cmds
+            assert "progress" in cmds
+            assert "help" in cmds
+
+    asyncio.run(_test())
+
+
+def test_handle_update_projects_command_sends_markup():
+    async def _test():
+        update = {
+            "message": {
+                "chat": {"id": 9999},
+                "text": "/projects",
+            }
+        }
+
+        with patch.object(TelegramBotService, "get_projects_data", new_callable=AsyncMock) as mock_data, \
+             patch("app.services.telegram_bot_service.send_telegram_message", new_callable=AsyncMock) as mock_send:
+            mock_data.return_value = [
+                {"id": "p-1", "title": "Buku Pertama", "status": "READY", "progress": 0.0}
+            ]
+            mock_send.return_value = True
+
+            res = await TelegramBotService.handle_update(update, bot_token="fake-token")
+            assert res is True
+            mock_send.assert_called_once()
+            call_args = mock_send.call_args[1]
+            assert call_args["chat_id"] == 9999
+            assert "reply_markup" in call_args
+            assert call_args["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "proj:p-1"
+
+    asyncio.run(_test())
+
+
+def test_handle_callback_query_morphs_to_detail():
+    async def _test():
+        cb_update = {
+            "callback_query": {
+                "id": "cb_query_111",
+                "data": "proj:p-abc",
+                "message": {
+                    "message_id": 888,
+                    "chat": {"id": 777},
+                    "text": "Daftar buku",
+                },
+            }
+        }
+
+        with patch.object(TelegramBotService, "get_projects_data", new_callable=AsyncMock) as mock_data, \
+             patch("app.services.telegram_bot_service.answer_telegram_callback", new_callable=AsyncMock) as mock_answer, \
+             patch("app.services.telegram_bot_service.edit_telegram_message", new_callable=AsyncMock) as mock_edit:
+
+            mock_data.return_value = [
+                {
+                    "id": "p-abc",
+                    "title": "Buku Keren",
+                    "status": "TRANSLATING",
+                    "progress": 0.5,
+                    "total_chapters": 10,
+                    "completed_chapters": 5,
+                    "failed_chapters_count": 0,
+                }
+            ]
+            mock_answer.return_value = True
+            mock_edit.return_value = True
+
+            res = await TelegramBotService.handle_update(cb_update, bot_token="fake-token")
+            assert res is True
+            mock_answer.assert_called_once_with(callback_query_id="cb_query_111", bot_token="fake-token")
+            mock_edit.assert_called_once()
+            edit_args = mock_edit.call_args[1]
+            assert edit_args["chat_id"] == 777
+            assert edit_args["message_id"] == 888
+            assert "Buku Keren" in edit_args["text"]
+            assert edit_args["reply_markup"]["inline_keyboard"][1][0]["callback_data"] == "cmd:projects"
+
+    asyncio.run(_test())
+
+
+def test_handle_callback_query_back_to_projects():
+    async def _test():
+        cb_update = {
+            "callback_query": {
+                "id": "cb_query_222",
+                "data": "cmd:projects",
+                "message": {
+                    "message_id": 888,
+                    "chat": {"id": 777},
+                    "text": "Detail buku",
+                },
+            }
+        }
+
+        with patch.object(TelegramBotService, "get_projects_data", new_callable=AsyncMock) as mock_data, \
+             patch("app.services.telegram_bot_service.answer_telegram_callback", new_callable=AsyncMock) as mock_answer, \
+             patch("app.services.telegram_bot_service.edit_telegram_message", new_callable=AsyncMock) as mock_edit:
+
+            mock_data.return_value = [
+                {"id": "p-abc", "title": "Buku Keren", "status": "COMPLETED", "progress": 1.0}
+            ]
+            mock_answer.return_value = True
+            mock_edit.return_value = True
+
+            res = await TelegramBotService.handle_update(cb_update, bot_token="fake-token")
+            assert res is True
+            mock_edit.assert_called_once()
+            edit_args = mock_edit.call_args[1]
+            assert edit_args["chat_id"] == 777
+            assert edit_args["message_id"] == 888
+            assert "Daftar Proyek Buku" in edit_args["text"]
+            assert edit_args["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "proj:p-abc"
 
     asyncio.run(_test())
