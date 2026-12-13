@@ -3,7 +3,7 @@ from app.core.celery_app import celery_app
 from app.core.database_sync import SyncSessionLocal
 from app.providers.factory import get_provider
 from app.services.translation_service import TranslationService
-from app.storage.local import LocalStorageBackend
+from app.storage import get_storage_backend
 
 
 @celery_app.task(
@@ -18,7 +18,7 @@ def translate_book_task(self, job_id_str: str, run_id_str: str | None = None):
     job_id = UUID(job_id_str)
     run_id = UUID(run_id_str) if run_id_str else None
     provider = get_provider()
-    storage = LocalStorageBackend()
+    storage = get_storage_backend()
     service = TranslationService(provider=provider, storage=storage)
 
     with SyncSessionLocal() as db:

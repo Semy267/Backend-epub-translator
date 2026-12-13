@@ -15,11 +15,11 @@ from app.schemas.run import (
 )
 from app.services.epub_service import EpubParser, validate_epub_bytes, InvalidEpubError
 from app.services.job_service import JobService
-from app.storage.local import LocalStorageBackend
+from app.storage import get_storage_backend
 
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
-storage = LocalStorageBackend()
+storage = get_storage_backend()
 
 
 from app.core.security_crypto import decrypt_credential, mask_credential

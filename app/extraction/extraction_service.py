@@ -15,7 +15,7 @@ from app.models.extracted_candidate_term import ExtractedCandidateTerm
 from app.extraction.glossary_extractor import GLOSSARY_EXTRACTION_PROMPT, parse_glossary_response
 from app.extraction.character_extractor import CHARACTER_EXTRACTION_PROMPT, parse_character_response
 from app.providers.factory import get_provider
-from app.storage.local import LocalStorageBackend
+from app.storage import get_storage_backend
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def clean_html_to_text(html_content: str) -> str:
 
 class ExtractionService:
     def __init__(self, storage=None):
-        self._storage = storage or LocalStorageBackend()
+        self._storage = storage or get_storage_backend()
 
     def collect_sample_text(self, db: Session, project_id: uuid.UUID, max_tokens: int = 4000) -> str:
         """Accumulates plain text from the earliest chapters up to the specified token budget."""

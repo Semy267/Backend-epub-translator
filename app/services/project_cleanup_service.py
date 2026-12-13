@@ -11,7 +11,7 @@ from app.models.chapter import Chapter
 from app.models.translation_chunk import TranslationChunk
 from app.models.translation_job import TranslationJob
 from app.models.glossary_entry import GlossaryEntry
-from app.storage.local import LocalStorageBackend
+from app.storage import get_storage_backend
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class ProjectCleanupService:
         if not expired_projects:
             return 0
 
-        storage = LocalStorageBackend()
+        storage = get_storage_backend()
         count = 0
         for p in expired_projects:
             logger.info("Purging expired guest project: id=%s title=%s (expired at %s)", p.id, p.name, p.expires_at)
@@ -66,7 +66,7 @@ class ProjectCleanupService:
         if not expired_projects:
             return 0
 
-        storage = LocalStorageBackend()
+        storage = get_storage_backend()
         count = 0
         for p in expired_projects:
             logger.info("Purging expired guest project: id=%s title=%s", p.id, p.name)

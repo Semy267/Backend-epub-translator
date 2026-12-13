@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
 
     STORAGE_PATH: str = "./storage"
+    STORAGE_BACKEND: str = "auto"  # "auto" | "local" | "supabase"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "epub-translator"
     MAX_FILE_SIZE_MB: int = 100
 
     TRANSLATION_CONCURRENCY: int = 2

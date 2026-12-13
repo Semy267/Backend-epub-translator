@@ -9,7 +9,7 @@ from app.models.chapter import Chapter
 from app.models.translation_chunk import TranslationChunk
 from app.models.chunk_revision import ChunkRevision
 from app.providers.factory import get_provider_for_project
-from app.storage.local import LocalStorageBackend
+from app.storage import StorageBackend, get_storage_backend
 from epub_translator.xml_translator.submitter import SubmitKind
 from app.services.tm_service import compute_source_hash
 import epub_translator
@@ -24,8 +24,8 @@ class EpubRecompiler:
     Guarantees 0 translation tokens spent by supplying active texts via TM lookup.
     """
 
-    def __init__(self, storage: LocalStorageBackend | None = None):
-        self.storage = storage or LocalStorageBackend()
+    def __init__(self, storage: StorageBackend | None = None):
+        self.storage = storage or get_storage_backend()
 
     def recompile(self, project_id: uuid.UUID) -> str:
         with SyncSessionLocal() as session:

@@ -119,8 +119,8 @@ def merge_retranslated_epub_chapters(
 class TranslationService:
     def __init__(self, provider: TranslationProvider | None = None, storage: StorageBackend | None = None):
         self._provider = provider
-        from app.storage.local import LocalStorageBackend
-        self._storage = storage or LocalStorageBackend()
+        from app.storage import get_storage_backend
+        self._storage = storage or get_storage_backend()
         self._tm_service = TMService()
         from app.services.semantic_tm_service import SemanticTMService
         self._semantic_tm_service = SemanticTMService()
