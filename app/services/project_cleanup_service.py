@@ -43,6 +43,8 @@ class ProjectCleanupService:
                     storage.delete(p.source_file_path)
                 if p.output_file_path:
                     storage.delete(p.output_file_path)
+                if getattr(p, "cover_image_path", None):
+                    storage.delete(p.cover_image_path)
                 if p.cache_dir_path and Path(p.cache_dir_path).exists():
                     shutil.rmtree(p.cache_dir_path, ignore_errors=True)
             except Exception as e:
@@ -74,6 +76,8 @@ class ProjectCleanupService:
                     storage.delete(p.source_file_path)
                 if p.output_file_path:
                     storage.delete(p.output_file_path)
+                if getattr(p, "cover_image_path", None):
+                    storage.delete(p.cover_image_path)
                 if p.cache_dir_path and Path(p.cache_dir_path).exists():
                     shutil.rmtree(p.cache_dir_path, ignore_errors=True)
             except Exception as e:

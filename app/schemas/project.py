@@ -40,6 +40,8 @@ class ProjectResponse(ProjectBase):
     source_file_path: str | None = None
     output_file_path: str | None = None
     cache_dir_path: str | None = None
+    cover_image_path: str | None = None
+    has_cover: bool = False
     epub_metadata: dict | None = None
     has_custom_api_key: bool = False
     masked_api_key: str | None = None

@@ -14,6 +14,7 @@ from app.schemas.run import (
     TranslationRunResponse,
 )
 from app.services.epub_service import EpubParser, validate_epub_bytes, InvalidEpubError
+from app.services.pdf_to_epub import convert_pdf_to_epub, validate_pdf_bytes, InvalidPdfError
 from app.services.job_service import JobService
 from app.storage import get_storage_backend
 
@@ -31,6 +32,7 @@ def format_project_response(project) -> ProjectResponse:
     resp = ProjectResponse.model_validate(project)
     resp.has_custom_api_key = has_key
     resp.masked_api_key = masked
+    resp.has_cover = bool(getattr(project, "cover_image_path", None))
     return resp
 
 
@@ -152,9 +154,15 @@ async def upload_epub(
         raise HTTPException(status_code=404, detail="Project not found")
 
     content = await file.read()
+    filename_lower = (file.filename or "").lower()
+    is_pdf = filename_lower.endswith(".pdf") or content.lstrip().startswith(b"%PDF-")
+
     try:
-        validate_epub_bytes(content, max_size_mb=settings.MAX_FILE_SIZE_MB)
-    except InvalidEpubError as e:
+        if is_pdf:
+            validate_pdf_bytes(content, max_size_mb=settings.MAX_FILE_SIZE_MB)
+        else:
+            validate_epub_bytes(content, max_size_mb=settings.MAX_FILE_SIZE_MB)
+    except (InvalidEpubError, InvalidPdfError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
     # Strict file size validation for Guest Demo
@@ -164,20 +172,38 @@ async def upload_epub(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"Ukuran file EPUB ({len(content) / (1024 * 1024):.1f} MB) melebihi batas "
+                    f"Ukuran file ({len(content) / (1024 * 1024):.1f} MB) melebihi batas "
                     f"maksimal {settings.GUEST_MAX_FILE_SIZE_MB} MB untuk Mode Tamu (Guest Demo). "
                     "Silakan login sebagai Superadmin untuk mengunggah file novel penuh tanpa batasan."
                 ),
             )
 
-    # Save to temp location
-    temp_path = storage.save_temp(content, project_id)
+    # Save to temp location (convert PDF to EPUB if needed)
+    if is_pdf:
+        from pathlib import Path
+        temp_path = storage.save_temp(b"", project_id)
+        fallback_title = Path(file.filename or "document.pdf").stem
+        try:
+            convert_pdf_to_epub(content, temp_path, fallback_title=fallback_title)
+        except InvalidPdfError as e:
+            if temp_path.exists():
+                temp_path.unlink()
+            raise HTTPException(status_code=400, detail=str(e))
+        stored_filename = f"{fallback_title}.epub"
+    else:
+        temp_path = storage.save_temp(content, project_id)
+        stored_filename = file.filename or "original.epub"
 
     try:
         parser = EpubParser()
         epub_info = parser.parse(temp_path)
+        cover_extracted = parser.extract_cover_image(temp_path)
 
-        storage_key = storage.move_to_permanent(temp_path, project_id, file.filename or "original.epub")
+        storage_key = storage.move_to_permanent(temp_path, project_id, stored_filename)
+        cover_key = None
+        if cover_extracted:
+            cover_bytes, cover_ext = cover_extracted
+            cover_key = storage.save_cover(project_id, cover_bytes, cover_ext)
 
         metadata_dict = {
             "title": epub_info.metadata.title,
@@ -191,6 +217,7 @@ async def upload_epub(
                 "name": epub_info.metadata.title if project.name == "Untitled" or not project.name else project.name,
                 "source_file_path": storage_key,
                 "original_filename": file.filename,
+                "cover_image_path": cover_key,
                 "epub_metadata": metadata_dict,
                 "status": "READY",
                 "cache_dir_path": storage.get_cache_dir(project_id),
@@ -388,4 +415,98 @@ async def list_project_runs(
 ):
     service = JobService(db)
     return await service.get_project_runs(project_id, user_id=current_user.id)
+
+
+@router.get("/{project_id}/cover")
+async def get_project_cover(
+    project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    from app.core.deps import require_project_owner
+
+    project = await require_project_owner(project_id, current_user, db)
+    if not project.cover_image_path or not storage.exists(project.cover_image_path):
+        raise HTTPException(status_code=404, detail="Cover image not found")
+
+    cover_path = storage.get_path(project.cover_image_path)
+    ext = cover_path.suffix.lower()
+    mime_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }
+    return FileResponse(
+        path=cover_path,
+        media_type=mime_map.get(ext, "image/jpeg"),
+        headers={"Cache-Control": "private, max-age=300"},
+    )
+
+
+@router.post("/{project_id}/cover", response_model=ProjectResponse)
+async def upload_project_cover(
+    project_id: uuid.UUID,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    from app.core.deps import require_project_owner
+
+    project = await require_project_owner(project_id, current_user, db)
+    allowed_mimes = {
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }
+    ctype = (file.content_type or "").lower()
+    ext = allowed_mimes.get(ctype)
+    if not ext:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image format. Only JPG, PNG, and WEBP are supported.",
+        )
+
+    content = await file.read()
+    max_cover_bytes = 5 * 1024 * 1024
+    if not content or len(content) > max_cover_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail="Cover image must be between 1 byte and 5 MB.",
+        )
+
+    cover_key = storage.save_cover(project_id, content, ext)
+    repo = ProjectRepository(db)
+    await repo.update(project, {"cover_image_path": cover_key})
+    await db.commit()
+    await db.refresh(project)
+    return format_project_response(project)
+
+
+@router.post("/{project_id}/cover/extract", response_model=ProjectResponse)
+async def extract_project_cover(
+    project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    from app.core.deps import require_project_owner
+
+    project = await require_project_owner(project_id, current_user, db)
+    if not project.source_file_path or not storage.exists(project.source_file_path):
+        raise HTTPException(status_code=404, detail="Source EPUB file not found")
+
+    source_path = storage.get_path(project.source_file_path)
+    extracted = EpubParser().extract_cover_image(source_path)
+    if not extracted:
+        raise HTTPException(status_code=404, detail="No cover image found inside this EPUB")
+
+    cover_bytes, cover_ext = extracted
+    cover_key = storage.save_cover(project_id, cover_bytes, cover_ext)
+    repo = ProjectRepository(db)
+    await repo.update(project, {"cover_image_path": cover_key})
+    await db.commit()
+    await db.refresh(project)
+    return format_project_response(project)
 

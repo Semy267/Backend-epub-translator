@@ -33,6 +33,7 @@ class Project(Base):
     source_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     output_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     cache_dir_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     epub_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     global_tm_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

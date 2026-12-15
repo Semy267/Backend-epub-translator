@@ -203,3 +203,89 @@ class EpubParser:
                 return raw_bytes.decode("utf-8", errors="replace")
         except Exception:
             return None
+
+    def extract_cover_image(self, epub_path: Path) -> tuple[bytes, str] | None:
+        """Extracts cover image bytes and extension (e.g. '.jpg') from an EPUB archive."""
+        import posixpath
+        from urllib.parse import unquote
+
+        mime_to_ext = {
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/png": ".png",
+            "image/webp": ".webp",
+            "image/gif": ".gif",
+        }
+        try:
+            with zipfile.ZipFile(epub_path, "r") as zf:
+                opf_path = self._find_opf(zf)
+                opf_dir = posixpath.dirname(opf_path)
+                root = safe_parse_xml(zf.read(opf_path))
+
+                manifest = root.find(".//{*}manifest")
+                if manifest is None:
+                    return None
+
+                items = manifest.findall("{*}item")
+                by_id: dict[str, tuple[str, str]] = {}
+                cover_href: str | None = None
+                cover_mime: str = ""
+
+                # 1. EPUB 3: properties="cover-image"
+                for item in items:
+                    item_id = item.get("id") or ""
+                    href = item.get("href") or ""
+                    media_type = (item.get("media-type") or "").lower()
+                    props = (item.get("properties") or "").split()
+                    if item_id and href:
+                        by_id[item_id] = (href, media_type)
+                    if "cover-image" in props and media_type.startswith("image/"):
+                        cover_href = href
+                        cover_mime = media_type
+                        break
+
+                # 2. EPUB 2: <meta name="cover" content="cover-id" />
+                if not cover_href:
+                    for meta in root.findall(".//{*}meta"):
+                        if (meta.get("name") or "").lower() == "cover":
+                            cover_id = meta.get("content") or ""
+                            if cover_id in by_id and by_id[cover_id][1].startswith("image/"):
+                                cover_href, cover_mime = by_id[cover_id]
+                                break
+
+                # 3. Fallback: image item whose id or href mentions "cover"
+                if not cover_href:
+                    for item in items:
+                        item_id = (item.get("id") or "").lower()
+                        href = item.get("href") or ""
+                        media_type = (item.get("media-type") or "").lower()
+                        if media_type.startswith("image/") and (
+                            "cover" in item_id or "cover" in href.lower()
+                        ):
+                            cover_href = href
+                            cover_mime = media_type
+                            break
+
+                if not cover_href:
+                    return None
+
+                clean_href = unquote(cover_href.split("#")[0])
+                resolved = (
+                    posixpath.normpath(posixpath.join(opf_dir, clean_href))
+                    if opf_dir
+                    else posixpath.normpath(clean_href)
+                )
+                names = set(zf.namelist())
+                if resolved not in names:
+                    lower_map = {n.lower(): n for n in names}
+                    resolved = lower_map.get(resolved.lower(), "")
+                if not resolved:
+                    return None
+
+                ext = mime_to_ext.get(cover_mime)
+                if not ext:
+                    suffix = Path(resolved).suffix.lower()
+                    ext = suffix if suffix in (".jpg", ".jpeg", ".png", ".webp", ".gif") else ".jpg"
+                return zf.read(resolved), ext
+        except Exception:
+            return None

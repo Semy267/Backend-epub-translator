@@ -80,14 +80,14 @@ class SupabaseStorageBackend(LocalStorageBackend):
                 f"{resp.status_code} {resp.text}"
             )
 
-    def _upload_file(self, local_file: Path, storage_key: str) -> None:
+    def _upload_file(self, local_file: Path, storage_key: str, content_type: str = "application/epub+zip") -> None:
         self._ensure_bucket()
         data = local_file.read_bytes()
         url = self._object_url(storage_key)
         headers = self._headers(
             {
                 "x-upsert": "true",
-                "Content-Type": "application/epub+zip",
+                "Content-Type": content_type,
             }
         )
         with httpx.Client(timeout=120.0) as client:
@@ -119,6 +119,20 @@ class SupabaseStorageBackend(LocalStorageBackend):
         rel_key = super().move_to_permanent(temp_path, project_id, filename)
         local_file = super().get_path(rel_key)
         self._upload_file(local_file, rel_key)
+        return rel_key
+
+    def save_cover(self, project_id: UUID, content: bytes, ext: str) -> str:
+        rel_key = super().save_cover(project_id, content, ext)
+        local_file = super().get_path(rel_key)
+        mime_map = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }
+        ctype = mime_map.get(local_file.suffix.lower(), "image/jpeg")
+        self._upload_file(local_file, rel_key, content_type=ctype)
         return rel_key
 
     def get_path(self, storage_key: str) -> Path:

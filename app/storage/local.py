@@ -10,10 +10,11 @@ class LocalStorageBackend(StorageBackend):
         self.base_path = Path(base_path or settings.STORAGE_PATH).resolve()
         self.originals_dir = self.base_path / "originals"
         self.outputs_dir = self.base_path / "outputs"
+        self.covers_dir = self.base_path / "covers"
         self.cache_dir = self.base_path / "cache"
         self.temp_dir = self.base_path / "temp"
 
-        for directory in [self.originals_dir, self.outputs_dir, self.cache_dir, self.temp_dir]:
+        for directory in [self.originals_dir, self.outputs_dir, self.covers_dir, self.cache_dir, self.temp_dir]:
             directory.mkdir(parents=True, exist_ok=True)
 
     def save_temp(self, content: bytes, project_id: UUID) -> Path:
@@ -49,6 +50,16 @@ class LocalStorageBackend(StorageBackend):
 
     def save_output(self, project_id: UUID, temp_path: Path) -> str:
         return self.move_to_permanent(temp_path, project_id, "translated.epub")
+
+    def save_cover(self, project_id: UUID, content: bytes, ext: str) -> str:
+        clean_ext = ext if ext.startswith(".") else f".{ext}"
+        target_dir = self.covers_dir / str(project_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for old in target_dir.glob("cover.*"):
+            old.unlink(missing_ok=True)
+        target_file = target_dir / f"cover{clean_ext.lower()}"
+        target_file.write_bytes(content)
+        return f"covers/{project_id}/cover{clean_ext.lower()}"
 
     def get_cache_dir(self, project_id: UUID) -> str:
         proj_cache = self.cache_dir / str(project_id)
