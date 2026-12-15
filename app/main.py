@@ -91,6 +91,47 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Initial guest cleanup skipped: %s", exc)
 
+    # 2b. Unstick any legacy jobs left in CANCEL_REQUESTED across restarts
+    try:
+        from datetime import datetime, timezone
+        from sqlalchemy import select, update
+        from app.models.translation_job import TranslationJob
+        from app.models.translation_run import TranslationRun
+        from app.models.project import Project
+
+        async with AsyncSessionLocal() as session:
+            stuck_rows = (
+                await session.execute(
+                    select(TranslationJob.id, TranslationJob.project_id, TranslationJob.run_id)
+                    .where(TranslationJob.status == "CANCEL_REQUESTED")
+                )
+            ).all()
+            if stuck_rows:
+                now_utc = datetime.now(timezone.utc)
+                job_ids = [r[0] for r in stuck_rows]
+                proj_ids = list({r[1] for r in stuck_rows})
+                run_ids = [r[2] for r in stuck_rows if r[2] is not None]
+                await session.execute(
+                    update(TranslationJob)
+                    .where(TranslationJob.id.in_(job_ids))
+                    .values(status="CANCELLED", completed_at=now_utc, updated_at=now_utc)
+                )
+                await session.execute(
+                    update(Project)
+                    .where(Project.id.in_(proj_ids), Project.status.in_(["QUEUED", "TRANSLATING"]))
+                    .values(status="READY", updated_at=now_utc)
+                )
+                if run_ids:
+                    await session.execute(
+                        update(TranslationRun)
+                        .where(TranslationRun.id.in_(run_ids))
+                        .values(status="CANCELLED", completed_at=now_utc)
+                    )
+                await session.commit()
+                logger.info("Resolved %d stuck CANCEL_REQUESTED job(s) on startup.", len(job_ids))
+    except Exception as exc:
+        logger.warning("Stuck job cleanup skipped: %s", exc)
+
     # 3. Background tasks
     cleanup_task = asyncio.create_task(periodic_guest_cleanup())
 
