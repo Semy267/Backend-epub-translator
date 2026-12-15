@@ -81,6 +81,49 @@ def list_epub_images(epub_path: Path, project_id: str) -> list[dict]:
     return items
 
 
+def list_chapter_images(epub_path: Path, project_id: str, chapter_identifier: str) -> list[dict]:
+    """Returns EPUB images referenced in a specific chapter HTML, preserving appearance order."""
+    import posixpath
+    import re
+    from urllib.parse import unquote
+
+    all_images = list_epub_images(epub_path, project_id)
+    if not all_images:
+        return []
+
+    by_path = {item["path"]: item for item in all_images}
+    by_lower = {item["path"].lower(): item for item in all_images}
+
+    try:
+        with zipfile.ZipFile(epub_path, "r") as zf:
+            if chapter_identifier not in zf.namelist():
+                return []
+            raw_html = zf.read(chapter_identifier).decode("utf-8", errors="replace")
+    except Exception:
+        return []
+
+    chap_dir = posixpath.dirname(chapter_identifier)
+    refs = re.findall(r'(?:src|href)\s*=\s*["\']([^"\']+)["\']', raw_html, flags=re.IGNORECASE)
+    matched: list[dict] = []
+    seen: set[str] = set()
+
+    for ref in refs:
+        clean_ref = unquote(ref.split("#")[0].split("?")[0]).strip()
+        if not clean_ref:
+            continue
+        resolved = (
+            posixpath.normpath(posixpath.join(chap_dir, clean_ref))
+            if chap_dir
+            else posixpath.normpath(clean_ref)
+        )
+        item = by_path.get(resolved) or by_lower.get(resolved.lower())
+        if item and item["path"] not in seen:
+            seen.add(item["path"])
+            matched.append(item)
+
+    return matched
+
+
 def read_epub_image_bytes(epub_path: Path, image_path: str) -> tuple[bytes, str]:
     if ".." in image_path or image_path.startswith("/") or image_path.startswith("\\"):
         raise ValueError("Invalid image path")

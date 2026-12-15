@@ -15,6 +15,7 @@ from app.services.image_tr_service import (
     detect_and_translate_image,
     get_image_tr_dir,
     image_key,
+    list_chapter_images,
     list_epub_images,
     read_epub_image_bytes,
 )
@@ -60,11 +61,19 @@ def _resolve_epub_path(project) -> Path:
 @router.get("")
 async def list_project_images(
     project_id: uuid.UUID,
+    chapter_id: uuid.UUID | None = Query(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
     project = await require_project_owner(project_id, current_user, db)
     epub_path = _resolve_epub_path(project)
+    if chapter_id:
+        from app.models.chapter import Chapter
+
+        chapter = await db.get(Chapter, chapter_id)
+        if not chapter or chapter.project_id != project_id:
+            raise HTTPException(status_code=404, detail="Chapter not found")
+        return list_chapter_images(epub_path, str(project_id), chapter.source_identifier)
     return list_epub_images(epub_path, str(project_id))
 
 
