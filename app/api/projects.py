@@ -34,19 +34,19 @@ def format_project_response(project) -> ProjectResponse:
     return resp
 
 
-from app.core.deps import get_current_user_optional
+from app.core.deps import get_current_user, get_current_user_optional
 from app.models.user import User
 
 
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(
     data: ProjectCreate,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
     from datetime import datetime, timezone, timedelta
     repo = ProjectRepository(db)
-    user_id = current_user.id if current_user else None
+    user_id = current_user.id
 
     # Default to Guest mode unless explicitly authenticated as active Superadmin
     is_superadmin = bool(
@@ -341,12 +341,11 @@ async def recompile_project_epub(
 async def retranslate_chapters(
     project_id: uuid.UUID,
     data: RetranslateChaptersRequest,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
     service = JobService(db)
-    user_id = current_user.id if current_user else None
-    return await service.enqueue_retranslate(project_id, data, user_id=user_id)
+    return await service.enqueue_retranslate(project_id, data, user_id=current_user.id)
 
 
 @router.post(
@@ -357,12 +356,11 @@ async def retranslate_chapters(
 async def retry_failed_chapters(
     project_id: uuid.UUID,
     data: RetryFailedChaptersRequest,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
     service = JobService(db)
-    user_id = current_user.id if current_user else None
-    return await service.enqueue_retry_failed(project_id, data, user_id=user_id)
+    return await service.enqueue_retry_failed(project_id, data, user_id=current_user.id)
 
 
 @router.post(
@@ -372,12 +370,11 @@ async def retry_failed_chapters(
 )
 async def resume_project_translation(
     project_id: uuid.UUID,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
     service = JobService(db)
-    user_id = current_user.id if current_user else None
-    return await service.enqueue_resume(project_id, user_id=user_id)
+    return await service.enqueue_resume(project_id, user_id=current_user.id)
 
 
 @router.get(
@@ -386,10 +383,9 @@ async def resume_project_translation(
 )
 async def list_project_runs(
     project_id: uuid.UUID,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
     service = JobService(db)
-    user_id = current_user.id if current_user else None
-    return await service.get_project_runs(project_id, user_id=user_id)
+    return await service.get_project_runs(project_id, user_id=current_user.id)
 

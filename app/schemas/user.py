@@ -37,7 +37,7 @@ class UserResponse(UserBase):
 
     id: uuid.UUID
     is_active: bool
-    role: str = "SUPERADMIN"
+    role: str = "USER"
     is_anonymous: bool = False
     created_at: datetime
     updated_at: datetime

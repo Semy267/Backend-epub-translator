@@ -2,6 +2,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_async_db
+from app.core.deps import get_current_user, require_project_owner
+from app.models.user import User
 from app.repositories.revision_repository import RevisionRepository
 from app.schemas.revision import (
     ChunkRevisionCreate,
@@ -16,8 +18,10 @@ router = APIRouter(prefix="/api/projects/{project_id}/chapters/{chapter_id}/chun
 async def list_chapter_chunks_for_editing(
     project_id: uuid.UUID,
     chapter_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
+    await require_project_owner(project_id, current_user, db)
     repo = RevisionRepository(db)
     items = await repo.get_chapter_chunks_with_active_text(chapter_id)
     
@@ -51,8 +55,10 @@ async def create_chunk_revision(
     chapter_id: uuid.UUID,
     chunk_id: uuid.UUID,
     payload: ChunkRevisionCreate,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
+    await require_project_owner(project_id, current_user, db)
     repo = RevisionRepository(db)
     try:
         revision = await repo.create_revision(
@@ -79,8 +85,10 @@ async def list_chunk_revisions(
     project_id: uuid.UUID,
     chapter_id: uuid.UUID,
     chunk_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
+    await require_project_owner(project_id, current_user, db)
     repo = RevisionRepository(db)
     revisions = await repo.get_chunk_revisions(chunk_id)
     return revisions

@@ -17,6 +17,7 @@ class UserRepository:
             email=data.email.lower().strip(),
             hashed_password=hashed_password,
             full_name=data.full_name,
+            role="USER",
             is_active=True,
         )
         self.session.add(user)

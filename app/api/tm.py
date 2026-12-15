@@ -6,8 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Respons
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_async_db
+from app.core.deps import get_current_user, require_project_owner
 from app.models.project import Project
 from app.models.translation_memory import TranslationMemory
+from app.models.user import User
 from app.interop.tmx_handler import export_tmx, parse_tmx
 from app.services.tm_service import TMService, compute_source_hash
 
@@ -16,12 +18,12 @@ router = APIRouter(tags=["translation_memory"])
 
 @router.get("/api/projects/{project_id}/tm/export")
 async def export_project_tm(
-    project_id: uuid.UUID, format: str = "tmx", db: AsyncSession = Depends(get_async_db)
+    project_id: uuid.UUID,
+    format: str = "tmx",
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
 ):
-    proj_res = await db.execute(select(Project).where(Project.id == project_id))
-    project = proj_res.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await require_project_owner(project_id, current_user, db)
 
     tm_res = await db.execute(
         select(TranslationMemory).where(TranslationMemory.project_id == project_id)
@@ -72,12 +74,12 @@ async def export_project_tm(
 
 @router.post("/api/projects/{project_id}/tm/import")
 async def import_project_tm(
-    project_id: uuid.UUID, file: UploadFile = File(...), db: AsyncSession = Depends(get_async_db)
+    project_id: uuid.UUID,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
 ):
-    proj_res = await db.execute(select(Project).where(Project.id == project_id))
-    project = proj_res.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await require_project_owner(project_id, current_user, db)
 
     content_bytes = await file.read()
     MAX_IMPORT_BYTES = 25 * 1024 * 1024  # 25 MB limit
@@ -192,12 +194,10 @@ async def semantic_search_tm(
     query: str,
     limit: int = 3,
     min_similarity: float = 0.70,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
-    proj_res = await db.execute(select(Project).where(Project.id == project_id))
-    project = proj_res.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await require_project_owner(project_id, current_user, db)
 
     from app.core.database_sync import SyncSessionLocal
     from app.services.semantic_tm_service import SemanticTMService

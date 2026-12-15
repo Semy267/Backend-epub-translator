@@ -80,3 +80,18 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+async def require_project_owner(
+    project_id: uuid.UUID,
+    current_user: User,
+    db: AsyncSession,
+):
+    """Ensures the requested project exists, is not expired, and belongs to current_user."""
+    from app.repositories.project_repository import ProjectRepository
+
+    repo = ProjectRepository(db)
+    project = await repo.get_by_id(project_id, user_id=current_user.id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project

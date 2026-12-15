@@ -6,7 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_async_db
+from app.core.deps import get_current_user, require_project_owner
 from app.models.project import Project
+from app.models.user import User
 from app.models.extraction_run import ExtractionRun
 from app.models.extracted_candidate_term import ExtractedCandidateTerm
 from app.schemas.extraction import (
@@ -25,11 +27,10 @@ router = APIRouter(prefix="/api/v1/projects/{project_id}/extractions", tags=["ex
 async def create_extraction_run(
     project_id: uuid.UUID,
     payload: ExtractionCreateRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
-    project = await db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await require_project_owner(project_id, current_user, db)
 
     model_name = settings.NVIDIA_MODEL if settings.LLM_PROVIDER == "qwen_nvidia" else settings.GEMINI_MODEL
     run = ExtractionRun(
@@ -57,8 +58,10 @@ async def create_extraction_run(
 @router.get("/runs", response_model=list[ExtractionRunResponse])
 async def list_extraction_runs(
     project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
+    await require_project_owner(project_id, current_user, db)
     result = await db.execute(
         select(ExtractionRun)
         .where(ExtractionRun.project_id == project_id)
@@ -73,8 +76,10 @@ async def list_candidates(
     run_id: Optional[uuid.UUID] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     term_type: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
+    await require_project_owner(project_id, current_user, db)
     stmt = select(ExtractedCandidateTerm).where(ExtractedCandidateTerm.project_id == project_id)
     if run_id:
         stmt = stmt.where(ExtractedCandidateTerm.extraction_run_id == run_id)
@@ -93,8 +98,10 @@ async def review_candidate_term(
     project_id: uuid.UUID,
     candidate_id: uuid.UUID,
     payload: CandidateReviewRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
+    await require_project_owner(project_id, current_user, db)
     # Retrieve sync session via run_sync to use the unified review_candidate boundary
     candidate = await db.get(ExtractedCandidateTerm, candidate_id)
     if not candidate or candidate.project_id != project_id:

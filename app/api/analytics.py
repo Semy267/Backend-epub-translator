@@ -4,19 +4,21 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings, MODEL_PRICING, estimate_cost
 from app.core.database import get_async_db
+from app.core.deps import get_current_user, require_project_owner
 from app.models.project import Project
 from app.models.translation_chunk import TranslationChunk
-from app.repositories.project_repository import ProjectRepository
+from app.models.user import User
 
 router = APIRouter(tags=["analytics"])
 
 
 @router.get("/api/projects/{project_id}/analytics")
-async def get_project_analytics(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
-    project_repo = ProjectRepository(db)
-    project = await project_repo.get_by_id(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+async def get_project_analytics(
+    project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    project = await require_project_owner(project_id, current_user, db)
 
     # Aggregate raw chunk observations
     total_chunks_res = await db.execute(

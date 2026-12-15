@@ -5,7 +5,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_async_db
-from app.repositories.project_repository import ProjectRepository
+from app.core.deps import get_current_user, require_project_owner
+from app.models.user import User
 from app.repositories.glossary_repository import GlossaryRepository
 from app.schemas.glossary import GlossaryCreate, GlossaryUpdate, GlossaryResponse
 
@@ -13,22 +14,25 @@ router = APIRouter(tags=["glossary"])
 
 
 @router.get("/api/projects/{project_id}/glossary", response_model=list[GlossaryResponse])
-async def list_glossary(project_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
-    project_repo = ProjectRepository(db)
-    project = await project_repo.get_by_id(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+async def list_glossary(
+    project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    await require_project_owner(project_id, current_user, db)
 
     repo = GlossaryRepository(db)
     return await repo.list_by_project(project_id)
 
 
 @router.post("/api/projects/{project_id}/glossary", response_model=GlossaryResponse, status_code=status.HTTP_201_CREATED)
-async def add_glossary_entry(project_id: uuid.UUID, data: GlossaryCreate, db: AsyncSession = Depends(get_async_db)):
-    project_repo = ProjectRepository(db)
-    project = await project_repo.get_by_id(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+async def add_glossary_entry(
+    project_id: uuid.UUID,
+    data: GlossaryCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    await require_project_owner(project_id, current_user, db)
 
     repo = GlossaryRepository(db)
     entry = await repo.create(project_id, data)
@@ -38,11 +42,17 @@ async def add_glossary_entry(project_id: uuid.UUID, data: GlossaryCreate, db: As
 
 
 @router.patch("/api/glossary/{entry_id}", response_model=GlossaryResponse)
-async def update_glossary_entry(entry_id: uuid.UUID, data: GlossaryUpdate, db: AsyncSession = Depends(get_async_db)):
+async def update_glossary_entry(
+    entry_id: uuid.UUID,
+    data: GlossaryUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = GlossaryRepository(db)
     entry = await repo.get_by_id(entry_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Glossary entry not found")
+    await require_project_owner(entry.project_id, current_user, db)
 
     updated = await repo.update(entry, data)
     await db.commit()
@@ -51,11 +61,16 @@ async def update_glossary_entry(entry_id: uuid.UUID, data: GlossaryUpdate, db: A
 
 
 @router.delete("/api/glossary/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_glossary_entry(entry_id: uuid.UUID, db: AsyncSession = Depends(get_async_db)):
+async def delete_glossary_entry(
+    entry_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
     repo = GlossaryRepository(db)
     entry = await repo.get_by_id(entry_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Glossary entry not found")
+    await require_project_owner(entry.project_id, current_user, db)
 
     await repo.delete(entry)
     await db.commit()
@@ -63,12 +78,12 @@ async def delete_glossary_entry(entry_id: uuid.UUID, db: AsyncSession = Depends(
 
 @router.get("/api/projects/{project_id}/glossary/export")
 async def export_glossary(
-    project_id: uuid.UUID, format: str = "csv", db: AsyncSession = Depends(get_async_db)
+    project_id: uuid.UUID,
+    format: str = "csv",
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
 ):
-    project_repo = ProjectRepository(db)
-    project = await project_repo.get_by_id(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await require_project_owner(project_id, current_user, db)
 
     repo = GlossaryRepository(db)
     entries = await repo.list_by_project(project_id)
@@ -112,12 +127,12 @@ async def export_glossary(
 
 @router.post("/api/projects/{project_id}/glossary/import")
 async def import_glossary(
-    project_id: uuid.UUID, file: UploadFile = File(...), db: AsyncSession = Depends(get_async_db)
+    project_id: uuid.UUID,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
 ):
-    project_repo = ProjectRepository(db)
-    project = await project_repo.get_by_id(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await require_project_owner(project_id, current_user, db)
 
     content_bytes = await file.read()
     MAX_IMPORT_BYTES = 25 * 1024 * 1024  # 25 MB limit
