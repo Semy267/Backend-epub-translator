@@ -60,21 +60,21 @@ class Project(Base):
 
     user: Mapped["User | None"] = relationship("User", back_populates="projects")
     chapters: Mapped[list["Chapter"]] = relationship(
-        "Chapter", back_populates="project", cascade="all, delete-orphan"
+        "Chapter", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
     jobs: Mapped[list["TranslationJob"]] = relationship(
-        "TranslationJob", back_populates="project", cascade="all, delete-orphan"
+        "TranslationJob", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
     glossary_entries: Mapped[list["GlossaryEntry"]] = relationship(
-        "GlossaryEntry", back_populates="project", cascade="all, delete-orphan"
+        "GlossaryEntry", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
     chunks: Mapped[list["TranslationChunk"]] = relationship(
-        "TranslationChunk", back_populates="project", cascade="all, delete-orphan"
+        "TranslationChunk", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
     translation_memories: Mapped[list["TranslationMemory"]] = relationship(
-        "TranslationMemory", back_populates="project", cascade="all, delete-orphan"
+        "TranslationMemory", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
     runs: Mapped[list["TranslationRun"]] = relationship(
-        "TranslationRun", back_populates="project", cascade="all, delete-orphan"
+        "TranslationRun", back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
 

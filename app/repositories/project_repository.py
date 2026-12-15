@@ -1,5 +1,6 @@
 import uuid
-from sqlalchemy import select
+from datetime import datetime, timezone
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.project import Project
 from app.schemas.project import ProjectCreate, ProjectUpdate
@@ -35,7 +36,11 @@ class ProjectRepository:
         return project
 
     async def get_by_id(self, project_id: uuid.UUID, user_id: uuid.UUID | None = None) -> Project | None:
-        stmt = select(Project).where(Project.id == project_id)
+        now = datetime.now(timezone.utc)
+        stmt = select(Project).where(
+            Project.id == project_id,
+            or_(Project.expires_at.is_(None), Project.expires_at > now),
+        )
         if user_id:
             stmt = stmt.where(Project.user_id == user_id)
         result = await self.session.execute(stmt)
@@ -48,7 +53,11 @@ class ProjectRepository:
             return []
         clamped_limit = min(max(1, limit), 100)
         clamped_offset = max(0, offset)
-        stmt = select(Project).where(Project.user_id == user_id)
+        now = datetime.now(timezone.utc)
+        stmt = select(Project).where(
+            Project.user_id == user_id,
+            or_(Project.expires_at.is_(None), Project.expires_at > now),
+        )
         stmt = stmt.order_by(Project.created_at.desc()).limit(clamped_limit).offset(clamped_offset)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

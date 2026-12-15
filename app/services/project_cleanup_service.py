@@ -2,7 +2,7 @@ import logging
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -34,7 +34,7 @@ class ProjectCleanupService:
             return 0
 
         storage = get_storage_backend()
-        count = 0
+        expired_ids = [p.id for p in expired_projects]
         for p in expired_projects:
             logger.info("Purging expired guest project: id=%s title=%s (expired at %s)", p.id, p.name, p.expires_at)
             # 1. Cleanup storage files
@@ -48,11 +48,10 @@ class ProjectCleanupService:
             except Exception as e:
                 logger.warning("Error deleting files for expired project %s: %s", p.id, e)
 
-            # 2. Delete database record (cascade will handle child models)
-            await session.delete(p)
-            count += 1
-
+        # 2. Bulk delete database records (relies on DB ON DELETE CASCADE; avoids AsyncSession lazy-load MissingGreenlet)
+        await session.execute(delete(Project).where(Project.id.in_(expired_ids)))
         await session.commit()
+        count = len(expired_ids)
         logger.info("Successfully cleaned up %d expired guest project(s).", count)
         return count
 
