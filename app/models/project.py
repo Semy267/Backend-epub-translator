@@ -36,6 +36,7 @@ class Project(Base):
     cover_image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     epub_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     global_tm_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    translate_illustrations: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Phase 3.4 Multi-Provider & BYOK
     llm_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)

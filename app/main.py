@@ -15,6 +15,7 @@ from app.api.analytics import router as analytics_router
 from app.api.extractions import router as extractions_router
 from app.api.revisions import router as revisions_router
 from app.api.reader import router as reader_router
+from app.api.image_tr import router as image_tr_router
 from app.api.tm import router as tm_router
 from app.api.auth import router as auth_router
 from app.api.telegram import router as telegram_router
@@ -183,6 +184,7 @@ app.include_router(analytics_router)
 app.include_router(extractions_router)
 app.include_router(revisions_router)
 app.include_router(reader_router)
+app.include_router(image_tr_router)
 app.include_router(tm_router)
 app.include_router(auth_router)
 

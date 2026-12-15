@@ -292,6 +292,7 @@ class TranslationService:
             source_language = project.source_language
             target_language = project.target_language
             global_tm_enabled = project.global_tm_enabled
+            translate_illustrations = bool(getattr(project, "translate_illustrations", False))
             submit_kind_str = project.submit_kind
             custom_instructions = project.custom_instructions
             source_file_path_str = project.source_file_path
@@ -703,6 +704,51 @@ class TranslationService:
 
         if temp_output_path.exists():
             temp_output_path.unlink()
+
+        if translate_illustrations and not is_guest_project:
+            try:
+                import asyncio
+                import json
+                from app.services.image_tr_service import (
+                    compose_translated_image,
+                    detect_and_translate_image,
+                    get_image_tr_dir,
+                    image_key,
+                    list_epub_images,
+                    read_epub_image_bytes,
+                )
+
+                imgs = list_epub_images(source_path, str(project_id))[:30]
+                glossary_terms = [(e.source_term, e.target_term) for e in entries if e.enabled]
+                tr_dir = get_image_tr_dir(str(project_id))
+
+                async def _run_all_images():
+                    for img in imgs:
+                        try:
+                            raw_bytes, mime = read_epub_image_bytes(source_path, img["path"])
+                            blocks = await detect_and_translate_image(
+                                project=project,
+                                img_bytes=raw_bytes,
+                                mime=mime,
+                                glossary_terms=glossary_terms,
+                            )
+                            translatable = [b for b in blocks if not b.get("decorative")]
+                            out_name = ""
+                            if translatable:
+                                rendered = compose_translated_image(raw_bytes, blocks)
+                                out_name = f"{image_key(img['path'])}.png"
+                                (tr_dir / out_name).write_bytes(rendered)
+                            (tr_dir / f"{image_key(img['path'])}.json").write_text(
+                                json.dumps({"path": img["path"], "blocks": blocks, "translated_file": out_name}, ensure_ascii=False),
+                                encoding="utf-8",
+                            )
+                        except Exception as img_exc:
+                            logger.warning("Auto illustration translation failed for %s: %s", img.get("path"), img_exc)
+
+                if imgs:
+                    asyncio.run(_run_all_images())
+            except Exception as outer_img_exc:
+                logger.warning("Auto illustration translation skipped for project %s: %s", project_id, outer_img_exc)
 
         now_utc = datetime.now(timezone.utc)
         outbox_id = None
