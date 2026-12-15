@@ -348,8 +348,8 @@ class TranslationService:
             entries = self._auto_extract_glossary(
                 project_id=project_id,
                 source_path=source_path,
-                source_language=source_lang,
-                target_language=target_lang,
+                source_language=source_language,
+                target_language=target_language,
                 llm=llm,
             )
             if entries:
