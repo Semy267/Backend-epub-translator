@@ -102,8 +102,8 @@ class Settings(BaseSettings):
     GUEST_TRANSLATION_CHAR_LIMIT: int = 5000
     GUEST_MAX_FILE_SIZE_MB: int = 10
     GUEST_PROJECT_EXPIRY_HOURS: int = 24
-    SUPERADMIN_EMAIL: str = "admin@epubtranslator.ai"
-    SUPERADMIN_PASSWORD: str = "Admin12345!"
+    SUPERADMIN_EMAIL: str = ""
+    SUPERADMIN_PASSWORD: str = ""
 
 
     # Strict CORS Whitelist
