@@ -29,6 +29,7 @@ class Project(Base):
     status: Mapped[str] = mapped_column(String(50), default="DRAFT", nullable=False)
     submit_kind: Mapped[str] = mapped_column(String(50), default="REPLACE", nullable=False)
     custom_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    story_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     original_filename: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     output_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)

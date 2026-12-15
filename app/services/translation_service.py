@@ -49,8 +49,12 @@ def build_user_prompt(
     custom_instructions: str | None,
     entries: list[GlossaryEntry],
     semantic_references: list[dict] | None = None,
+    story_context: str | None = None,
 ) -> str | None:
     parts = [f"Translation Style & Literary Rules:\n{DEFAULT_NOVEL_INSTRUCTIONS}"]
+
+    if story_context and story_context.strip():
+        parts.append("Story Context & Character Tone:\n" + story_context.strip())
 
     enabled = [e for e in entries if e.enabled]
     if enabled:
@@ -249,6 +253,89 @@ class TranslationService:
             logger.warning("Auto-glossary extraction skipped for project %s: %s", project_id, exc)
             return []
 
+    def _auto_generate_story_context(
+        self,
+        project_id: UUID,
+        source_path: Path,
+        source_language: str,
+        target_language: str,
+        llm,
+        max_sample_chars: int = 10000,
+    ) -> str | None:
+        """Reads representative early/middle chapters once to build a concise Story Bible."""
+        try:
+            from app.extraction.extraction_service import clean_html_to_text
+            from app.services.epub_service import EpubParser
+
+            with SyncSessionLocal() as session:
+                chapters = list(
+                    session.execute(
+                        select(Chapter)
+                        .where(Chapter.project_id == project_id)
+                        .order_by(Chapter.order.asc())
+                    )
+                    .scalars()
+                    .all()
+                )
+
+            if not chapters:
+                return None
+
+            # Pick first 3 chapters + 1 middle chapter for broader story awareness
+            picked = list(chapters[:3])
+            if len(chapters) > 5:
+                mid = chapters[len(chapters) // 2]
+                if mid not in picked:
+                    picked.append(mid)
+
+            parser = EpubParser()
+            sample_parts: list[str] = []
+            total_len = 0
+            per_ch_budget = max(1500, max_sample_chars // max(1, len(picked)))
+
+            for ch in picked:
+                html = parser.extract_chapter_html(source_path, ch.source_identifier)
+                if not html:
+                    continue
+                cleaned = clean_html_to_text(html)
+                if not cleaned:
+                    continue
+                snippet = cleaned[:per_ch_budget]
+                remaining = max_sample_chars - total_len
+                if remaining <= 0:
+                    break
+                sample_parts.append(f"[{ch.title or f'Chapter {ch.order}'}]\n{snippet[:remaining]}")
+                total_len += min(len(snippet), remaining)
+
+            sample_text = "\n\n".join(sample_parts).strip()
+            if not sample_text:
+                return None
+
+            analysis_prompt = (
+                f"You are preparing to translate a novel from {source_language} to {target_language}.\n"
+                "Read the following excerpts and write a concise Story Bible (under 250 words) in English/Indonesian covering ONLY:\n"
+                "1. Genre & Narrative Tone (e.g., whimsical fantasy, dark thriller, casual light novel).\n"
+                "2. Main Characters & Speech/Pronoun Rules (who uses casual aku/kamu vs formal saya/Anda/Yang Mulia).\n"
+                "3. Core Setting & Plot Context so dialogue and idioms are translated naturally.\n"
+                "Do NOT include spoilers or meta commentary. Output plain concise bullet points.\n\n"
+                f"Excerpts:\n{sample_text}"
+            )
+            generated = (llm.request(analysis_prompt) or "").strip()
+            if not generated:
+                return None
+
+            with SyncSessionLocal() as session:
+                session.execute(
+                    update(Project)
+                    .where(Project.id == project_id)
+                    .values(story_context=generated)
+                )
+                session.commit()
+            return generated
+        except Exception as exc:
+            logger.warning("Auto story context generation skipped for project %s: %s", project_id, exc)
+            return None
+
     def run_translation(self, job_id: UUID, run_id: UUID | None = None, db: Session | None = None) -> None:
         with SyncSessionLocal() as session:
             job = session.execute(select(TranslationJob).where(TranslationJob.id == job_id)).scalar_one_or_none()
@@ -295,6 +382,7 @@ class TranslationService:
             translate_illustrations = bool(getattr(project, "translate_illustrations", False))
             submit_kind_str = project.submit_kind
             custom_instructions = project.custom_instructions
+            story_context = getattr(project, "story_context", None)
             source_file_path_str = project.source_file_path
             cache_dir_path_str = project.cache_dir_path
 
@@ -337,13 +425,26 @@ class TranslationService:
                 entries = list(
                     session.execute(select(GlossaryEntry).where(GlossaryEntry.project_id == project_id)).scalars().all()
                 )
-            user_prompt = build_user_prompt(prompt_instructions if prompt_instructions else None, entries)
+            user_prompt = build_user_prompt(
+                prompt_instructions if prompt_instructions else None,
+                entries,
+                story_context=story_context,
+            )
 
         cache_path = None if ignore_tm else (Path(cache_dir_path_str) if cache_dir_path_str else None)
         llm = active_provider.create_llm(cache_path=cache_path)
 
         source_path = self._storage.get_path(source_file_path_str)
         temp_output_path = self._storage.get_temp_path(project_id)
+
+        if not story_context:
+            story_context = self._auto_generate_story_context(
+                project_id=project_id,
+                source_path=source_path,
+                source_language=source_language,
+                target_language=target_language,
+                llm=llm,
+            )
 
         if use_glossary and not entries:
             entries = self._auto_extract_glossary(
@@ -353,11 +454,12 @@ class TranslationService:
                 target_language=target_language,
                 llm=llm,
             )
-            if entries:
-                user_prompt = build_user_prompt(
-                    prompt_instructions if prompt_instructions else None,
-                    entries,
-                )
+
+        user_prompt = build_user_prompt(
+            prompt_instructions if prompt_instructions else None,
+            entries,
+            story_context=story_context,
+        )
 
         # Track TM hits for chunk recording and guest demo character limits
         tm_hits_tracker: set[str] = set()

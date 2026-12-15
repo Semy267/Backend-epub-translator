@@ -10,6 +10,7 @@ class ProjectBase(BaseModel):
     target_language: str = "Indonesian"
     submit_kind: str = "REPLACE"
     custom_instructions: str | None = None
+    story_context: str | None = None
     translate_illustrations: bool = False
     llm_provider: str | None = None
     llm_model: str | None = None
@@ -27,6 +28,7 @@ class ProjectUpdate(BaseModel):
     target_language: str | None = None
     submit_kind: str | None = None
     custom_instructions: str | None = None
+    story_context: str | None = None
     translate_illustrations: bool = False
     llm_provider: str | None = None
     llm_model: str | None = None
