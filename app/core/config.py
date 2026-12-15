@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     TRANSLATION_CONCURRENCY: int = 2
     TRANSLATION_MAX_RETRIES: int = 5
     TRANSLATION_MAX_GROUP_TOKENS: int = 2000
+    TRANSLATION_TEMPERATURE: float = 0.3
 
     # Notifications (System-level bot token, with fallback global chat ID for single-user mode)
     TELEGRAM_BOT_TOKEN: str = ""

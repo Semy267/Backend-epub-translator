@@ -13,6 +13,7 @@ class QwenNvidiaProvider(TranslationProvider):
             url=settings.NVIDIA_BASE_URL,
             model=settings.NVIDIA_MODEL,
             token_encoding="cl100k_base",
+            temperature=settings.TRANSLATION_TEMPERATURE,
             cache_path=cache_path,
             retry_times=settings.TRANSLATION_MAX_RETRIES,
             retry_interval_seconds=5.0,

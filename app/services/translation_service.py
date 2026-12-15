@@ -33,12 +33,24 @@ class CancellationRequestedError(Exception):
     pass
 
 
+DEFAULT_NOVEL_INSTRUCTIONS = (
+    "You are a professional literary novel translator. Translate into natural, fluent, "
+    "expressive target-language prose (proper EYD/KBBI when translating into Indonesian), "
+    "NOT stiff word-by-word or machine-like translation.\n"
+    "Strict rules:\n"
+    "1. DO NOT translate character names, personal names, or fictional place names—keep their original spelling unless explicitly overridden in the Glossary.\n"
+    "2. Adapt dialogue, tone, honorifics, and pronouns naturally to fit character relationships (e.g. aku/kamu for peers, saya/Anda for formal contexts).\n"
+    "3. Translate idioms, metaphors, and cultural expressions by their natural meaning rather than literally.\n"
+    "4. Preserve narrative pacing, emotion, humor, and paragraph flow."
+)
+
+
 def build_user_prompt(
     custom_instructions: str | None,
     entries: list[GlossaryEntry],
     semantic_references: list[dict] | None = None,
 ) -> str | None:
-    parts = []
+    parts = [f"Translation Style & Literary Rules:\n{DEFAULT_NOVEL_INSTRUCTIONS}"]
 
     enabled = [e for e in entries if e.enabled]
     if enabled:
@@ -125,6 +137,117 @@ class TranslationService:
         from app.services.semantic_tm_service import SemanticTMService
         self._semantic_tm_service = SemanticTMService()
         self._chunk_repo = ChunkRepository()
+
+    def _auto_extract_glossary(
+        self,
+        project_id: UUID,
+        source_path: Path,
+        source_language: str,
+        target_language: str,
+        llm,
+        max_sample_chars: int = 8000,
+    ) -> list[GlossaryEntry]:
+        """Automatically extracts character names & key terms when a project's glossary is empty."""
+        try:
+            from app.extraction.character_extractor import (
+                CHARACTER_EXTRACTION_PROMPT,
+                parse_character_response,
+            )
+            from app.extraction.extraction_service import clean_html_to_text
+            from app.extraction.glossary_extractor import (
+                GLOSSARY_EXTRACTION_PROMPT,
+                parse_glossary_response,
+            )
+            from app.services.epub_service import EpubParser
+
+            with SyncSessionLocal() as session:
+                chapters = list(
+                    session.execute(
+                        select(Chapter)
+                        .where(Chapter.project_id == project_id)
+                        .order_by(Chapter.order.asc())
+                        .limit(5)
+                    )
+                    .scalars()
+                    .all()
+                )
+
+            parser = EpubParser()
+            sample_parts: list[str] = []
+            total_len = 0
+            for ch in chapters:
+                html = parser.extract_chapter_html(source_path, ch.source_identifier)
+                if not html:
+                    continue
+                cleaned = clean_html_to_text(html)
+                if not cleaned:
+                    continue
+                remaining = max_sample_chars - total_len
+                if remaining <= 0:
+                    break
+                sample_parts.append(cleaned[:remaining])
+                total_len += min(len(cleaned), remaining)
+
+            sample_text = "\n\n".join(sample_parts).strip()
+            if not sample_text:
+                return []
+
+            extracted_items: list[tuple[str, str, str]] = []
+
+            char_prompt = CHARACTER_EXTRACTION_PROMPT.format(
+                source_language=source_language,
+                target_language=target_language,
+                sample_text=sample_text,
+            )
+            raw_chars = llm.request(char_prompt)
+            for item in parse_character_response(raw_chars):
+                name = (item.get("name") or "").strip()
+                target = (item.get("suggested_translation") or name).strip()
+                if name:
+                    extracted_items.append((name, target, "Auto-extracted character"))
+
+            gloss_prompt = GLOSSARY_EXTRACTION_PROMPT.format(
+                source_language=source_language,
+                target_language=target_language,
+                sample_text=sample_text,
+            )
+            raw_gloss = llm.request(gloss_prompt)
+            for item in parse_glossary_response(raw_gloss):
+                src = (item.get("source_term") or "").strip()
+                tgt = (item.get("suggested_translation") or "").strip()
+                if src and tgt:
+                    extracted_items.append((src, tgt, item.get("category") or "Auto-extracted term"))
+
+            if not extracted_items:
+                return []
+
+            seen: set[str] = set()
+            with SyncSessionLocal() as session:
+                for src, tgt, desc in extracted_items:
+                    key = src.lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    session.add(
+                        GlossaryEntry(
+                            project_id=project_id,
+                            source_term=src,
+                            target_term=tgt,
+                            description=desc,
+                            enabled=True,
+                        )
+                    )
+                session.commit()
+                return list(
+                    session.execute(
+                        select(GlossaryEntry).where(GlossaryEntry.project_id == project_id)
+                    )
+                    .scalars()
+                    .all()
+                )
+        except Exception as exc:
+            logger.warning("Auto-glossary extraction skipped for project %s: %s", project_id, exc)
+            return []
 
     def run_translation(self, job_id: UUID, run_id: UUID | None = None, db: Session | None = None) -> None:
         with SyncSessionLocal() as session:
@@ -220,6 +343,20 @@ class TranslationService:
 
         source_path = self._storage.get_path(source_file_path_str)
         temp_output_path = self._storage.get_temp_path(project_id)
+
+        if use_glossary and not entries:
+            entries = self._auto_extract_glossary(
+                project_id=project_id,
+                source_path=source_path,
+                source_language=source_lang,
+                target_language=target_lang,
+                llm=llm,
+            )
+            if entries:
+                user_prompt = build_user_prompt(
+                    prompt_instructions if prompt_instructions else None,
+                    entries,
+                )
 
         # Track TM hits for chunk recording and guest demo character limits
         tm_hits_tracker: set[str] = set()
