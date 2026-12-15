@@ -96,18 +96,43 @@ class JobService:
         return await self.enqueue_translation(job.project_id, force=True)
 
     async def cancel_job(self, job_id: uuid.UUID) -> JobResponse:
+        from datetime import datetime, timezone
+        from sqlalchemy import update
+        from app.models.project import Project
+        from app.models.translation_run import TranslationRun
+
         job = await self.job_repo.get_by_id(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
 
-        if job.status not in ["QUEUED", "TRANSLATING"]:
+        if job.status not in ["QUEUED", "TRANSLATING", "CANCEL_REQUESTED"]:
             raise HTTPException(status_code=400, detail=f"Job cannot be cancelled in state '{job.status}'")
 
-        # Revoke the Celery task first, then mark as CANCEL_REQUESTED
+        # Revoke the Celery task; update DB immediately to CANCELLED so UI doesn't hang forever
+        # if the task was still QUEUED or killed via SIGKILL before reaching CancellationRequestedError.
         if job.celery_task_id:
-            celery_app.control.revoke(str(job.celery_task_id), terminate=True, signal="SIGKILL")
+            try:
+                celery_app.control.revoke(str(job.celery_task_id), terminate=True, signal="SIGKILL")
+            except Exception:
+                pass
 
-        await self.job_repo.update_status(job, "CANCEL_REQUESTED")
+        now_cancel = datetime.now(timezone.utc)
+        job.status = "CANCELLED"
+        job.completed_at = now_cancel
+        job.updated_at = now_cancel
+
+        await self.db.execute(
+            update(Project)
+            .where(Project.id == job.project_id)
+            .values(status="READY", updated_at=now_cancel)
+        )
+        if job.run_id:
+            await self.db.execute(
+                update(TranslationRun)
+                .where(TranslationRun.id == job.run_id)
+                .values(status="CANCELLED", completed_at=now_cancel)
+            )
+
         await self.db.commit()
         await self.db.refresh(job)
         return JobResponse.model_validate(job)
