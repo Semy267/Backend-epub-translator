@@ -837,9 +837,9 @@ class TranslationService:
                             translatable = [b for b in blocks if not b.get("decorative")]
                             out_name = ""
                             if translatable:
-                                rendered = compose_translated_image(raw_bytes, blocks)
-                                out_name = f"{image_key(img['path'])}.png"
-                                (tr_dir / out_name).write_bytes(rendered)
+                                rendered_bytes, out_ext = compose_translated_image(raw_bytes, blocks)
+                                out_name = f"{image_key(img['path'])}{out_ext}"
+                                (tr_dir / out_name).write_bytes(rendered_bytes)
                             (tr_dir / f"{image_key(img['path'])}.json").write_text(
                                 json.dumps({"path": img["path"], "blocks": blocks, "translated_file": out_name}, ensure_ascii=False),
                                 encoding="utf-8",
