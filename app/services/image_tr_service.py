@@ -127,6 +127,63 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def _wrap_text_to_box(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    box_w: int,
+    box_h: int,
+) -> tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, int, int]:
+    """Wraps text on word boundaries and shrinks font size until it fits inside (box_w, box_h)."""
+    words = text.split()
+    if not words:
+        font = _load_font(12)
+        return "", font, 0, 0
+
+    best_wrapped = text
+    best_font = _load_font(10)
+    best_tw, best_th = box_w, box_h
+
+    for font_size in range(min(32, max(12, int(box_h * 0.45))), 7, -1):
+        font = _load_font(font_size)
+        lines: list[str] = []
+        current = ""
+        too_wide = False
+
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            w_px = draw.textlength(candidate, font=font)
+            if w_px <= box_w:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                if draw.textlength(word, font=font) > box_w:
+                    too_wide = True
+                    break
+                current = word
+
+        if too_wide:
+            continue
+        if current:
+            lines.append(current)
+
+        wrapped = "\n".join(lines)
+        bbox = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=2)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        best_wrapped, best_font, best_tw, best_th = wrapped, font, tw, th
+        if tw <= box_w and th <= box_h:
+            return wrapped, font, tw, th
+
+    # Fallback at minimum readable size if box is extremely narrow
+    font = _load_font(9)
+    approx_chars = max(4, int(box_w / 5.5))
+    lines = textwrap.wrap(text, width=approx_chars, break_long_words=True) or [text]
+    wrapped = "\n".join(lines)
+    bbox = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=2)
+    return wrapped, font, bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+
 def compose_translated_image(image_bytes: bytes, blocks: list[dict], ext_hint: str = ".png") -> tuple[bytes, str]:
     img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
     w, h = img.size
@@ -134,7 +191,7 @@ def compose_translated_image(image_bytes: bytes, blocks: list[dict], ext_hint: s
     for blk in blocks:
         if blk.get("decorative"):
             continue
-        dst = (blk.get("dst") or "").strip()
+        dst = (blk.get("dst") or "").strip().replace("**", "").replace("*", "")
         if not dst:
             continue
         box = blk.get("box") or []
@@ -143,57 +200,54 @@ def compose_translated_image(image_bytes: bytes, blocks: list[dict], ext_hint: s
         bx, by, bw, bh = [int(v) for v in box]
         bx = max(0, min(bx, w - 2))
         by = max(0, min(by, h - 2))
-        bw = max(8, min(bw, w - bx))
-        bh = max(8, min(bh, h - by))
+        bw = max(12, min(bw, w - bx))
+        bh = max(12, min(bh, h - by))
 
-        # Soft erase: sample border pixels for background color and blend blurred patch
-        pad = 4
+        # Sample interior & edge luminance so white manga bubbles stay crisp white (opaque)
+        pad = 3
         sx1, sy1 = max(0, bx - pad), max(0, by - pad)
         sx2, sy2 = min(w, bx + bw + pad), min(h, by + bh + pad)
         patch = img.crop((sx1, sy1, sx2, sy2))
-        # Estimate median/average border color from top/bottom edges of patch
         px = patch.load()
-        samples = []
         pw, ph = patch.size
-        for x in range(0, pw, max(1, pw // 10)):
-            samples.append(px[x, 0][:3])
-            samples.append(px[x, ph - 1][:3])
-        if samples:
-            avg_r = sum(c[0] for c in samples) // len(samples)
-            avg_g = sum(c[1] for c in samples) // len(samples)
-            avg_b = sum(c[2] for c in samples) // len(samples)
-            fill_color = (avg_r, avg_g, avg_b, 245)
-        else:
-            fill_color = (255, 255, 255, 245)
+        samples: list[tuple[int, int, int]] = []
+        step_x = max(1, pw // 12)
+        step_y = max(1, ph // 12)
+        for x in range(0, pw, step_x):
+            for y in range(0, ph, step_y):
+                samples.append(px[x, y][:3])
 
-        erased = Image.new("RGBA", (bw + 4, bh + 4), fill_color)
-        erased = erased.filter(ImageFilter.GaussianBlur(radius=1.5))
-        img.paste(erased, (max(0, bx - 2), max(0, by - 2)), erased)
+        if samples:
+            lums = sorted((0.299 * r + 0.587 * g + 0.114 * b, (r, g, b)) for r, g, b in samples)
+            # Use 75th percentile (background inside speech bubble is brighter than ink/borders)
+            p75_lum, p75_rgb = lums[int(len(lums) * 0.75)]
+            if p75_lum >= 185:
+                fill_color = (255, 255, 255, 255)
+            elif p75_lum <= 65:
+                fill_color = (20, 20, 20, 255)
+            else:
+                fill_color = (p75_rgb[0], p75_rgb[1], p75_rgb[2], 255)
+        else:
+            fill_color = (255, 255, 255, 255)
+
+        ex1, ey1 = max(0, bx - 2), max(0, by - 2)
+        ex2, ey2 = min(w, bx + bw + 2), min(h, by + bh + 2)
+        erased = Image.new("RGBA", (ex2 - ex1, ey2 - ey1), fill_color)
+        img.paste(erased, (ex1, ey1))
 
         draw = ImageDraw.Draw(img)
-        text_color = _parse_hex_color(blk.get("color"), (20, 20, 20))
-        stroke_color = _parse_hex_color(blk.get("stroke"), (255, 255, 255)) if blk.get("stroke") else None
+        if fill_color[0] <= 65 and fill_color[1] <= 65 and fill_color[2] <= 65:
+            text_color = (250, 250, 250)
+            stroke_color = (15, 15, 15)
+        else:
+            text_color = _parse_hex_color(blk.get("color"), (18, 18, 18))
+            if sum(text_color) > 600:
+                text_color = (18, 18, 18)
+            stroke_color = _parse_hex_color(blk.get("stroke"), (255, 255, 255)) if blk.get("stroke") else None
+
         align = blk.get("align") if blk.get("align") in {"left", "center", "right"} else "center"
+        wrapped, font, tw, th = _wrap_text_to_box(draw, dst, max(12, bw - 2), max(12, bh - 2))
 
-        # Auto-fit font size to box
-        font_size = max(12, min(42, int(bh * 0.65)))
-        font = _load_font(font_size)
-        wrapped = dst
-        while font_size >= 10:
-            font = _load_font(font_size)
-            approx_chars = max(6, int(bw / max(6, font_size * 0.55)))
-            lines = textwrap.wrap(dst, width=approx_chars) or [dst]
-            wrapped = "\n".join(lines)
-            bbox = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=2)
-            tw = bbox[2] - bbox[0]
-            th = bbox[3] - bbox[1]
-            if tw <= bw + 4 and th <= bh + 4:
-                break
-            font_size -= 2
-
-        bbox = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=2)
-        tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
         tx = bx + max(0, (bw - tw) // 2) if align == "center" else (bx + max(0, bw - tw) if align == "right" else bx)
         ty = by + max(0, (bh - th) // 2)
 
@@ -357,8 +411,8 @@ async def detect_and_translate_image(
 
     numbered = "\n".join(f"[{i + 1}] {b['src']}" for i, b in enumerate(translatable))
     tr_prompt = (
-        f"Translate each numbered text block from {project.source_language} to {project.target_language}. "
-        "Keep each translation concise so it fits inside the original illustration speech/caption box. "
+        f"Translate each numbered manga/novel illustration text block from {project.source_language} to {project.target_language}. "
+        "Keep each translation natural, concise, and plain text ONLY (NO markdown like *, _, or backticks). "
         "Return ONLY lines in the exact format `[N] translated text`."
         f"{glossary_hint}\n\n{numbered}"
     )
