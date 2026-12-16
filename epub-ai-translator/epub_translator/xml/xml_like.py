@@ -2,8 +2,10 @@ import io
 import re
 import warnings
 from html.entities import html5
+from html.parser import HTMLParser
 from typing import IO
 from xml.etree.ElementTree import Element, fromstring, tostring
+from xml.sax.saxutils import escape, quoteattr
 
 from .self_closing import self_close_void_elements, unclose_void_elements
 from .xml import iter_with_stack
@@ -68,10 +70,17 @@ class XMLLikeNode:
 
         try:
             # 不必判断类型，这是一个防御性极强的函数，可做到 shit >> XML
+            xml_content = _INVALID_XML_CTRL_CHARS.sub("", xml_content)
             xml_content = self_close_void_elements(xml_content)
             xml_content = _normalize_unquoted_html_entities(xml_content)
+            xml_content = _BARE_AMP_PATTERN.sub("&amp;", xml_content)
+            try:
+                parsed = fromstring(xml_content)
+            except Exception:
+                repaired = _repair_html_to_xml(xml_content)
+                parsed = fromstring(repaired)
             self.element = self._extract_and_clean_namespaces(
-                element=fromstring(xml_content),
+                element=parsed,
             )
         except Exception as error:
             raise ValueError("Failed to parse XML-like content") from error
@@ -277,3 +286,91 @@ def _html_entity_to_numeric_reference(entity_name: str) -> str | None:
         return None
 
     return "".join(f"&#{ord(char)};" for char in value)
+
+
+_INVALID_XML_CTRL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_BARE_AMP_PATTERN = re.compile(r"&(?!(?:[A-Za-z][A-Za-z0-9]*|#\d+|#x[0-9A-Fa-f]+);)")
+_VOID_HTML_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr",
+}
+
+
+class _XHTMLRepairParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.out: list[str] = []
+        self.stack: list[str] = []
+
+    def _safe_tag(self, tag: str) -> str:
+        clean = re.sub(r"[^A-Za-z0-9_:\-]", "", tag)
+        return clean or "span"
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = self._safe_tag(tag)
+        attr_parts: list[str] = []
+        seen_attrs: set[str] = set()
+        for k, v in attrs:
+            ak = re.sub(r"[^A-Za-z0-9_:\-]", "", k)
+            if not ak or ak in seen_attrs:
+                continue
+            seen_attrs.add(ak)
+            attr_parts.append(f"{ak}={quoteattr(v if v is not None else '')}")
+        attr_str = (" " + " ".join(attr_parts)) if attr_parts else ""
+        if t.lower() in _VOID_HTML_TAGS:
+            self.out.append(f"<{t}{attr_str}/>")
+        else:
+            self.stack.append(t)
+            self.out.append(f"<{t}{attr_str}>")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = self._safe_tag(tag)
+        attr_parts: list[str] = []
+        seen_attrs: set[str] = set()
+        for k, v in attrs:
+            ak = re.sub(r"[^A-Za-z0-9_:\-]", "", k)
+            if not ak or ak in seen_attrs:
+                continue
+            seen_attrs.add(ak)
+            attr_parts.append(f"{ak}={quoteattr(v if v is not None else '')}")
+        attr_str = (" " + " ".join(attr_parts)) if attr_parts else ""
+        self.out.append(f"<{t}{attr_str}/>")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = self._safe_tag(tag)
+        if t.lower() in _VOID_HTML_TAGS:
+            return
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i].lower() == t.lower():
+                while len(self.stack) > i:
+                    popped = self.stack.pop()
+                    self.out.append(f"</{popped}>")
+                return
+
+    def handle_data(self, data: str) -> None:
+        self.out.append(escape(data))
+
+    def handle_entityref(self, name: str) -> None:
+        if name in _XML_PREDEFINED_ENTITIES:
+            self.out.append(f"&{name};")
+        else:
+            val = html5.get(f"{name};")
+            self.out.append(escape(val) if val is not None else f"&amp;{name};")
+
+    def handle_charref(self, name: str) -> None:
+        self.out.append(f"&#{name};")
+
+    def finish(self) -> str:
+        while self.stack:
+            self.out.append(f"</{self.stack.pop()}>")
+        return "".join(self.out)
+
+
+def _repair_html_to_xml(content: str) -> str:
+    parser = _XHTMLRepairParser()
+    parser.feed(content)
+    parser.close()
+    repaired = parser.finish().strip()
+    if not repaired.startswith("<"):
+        repaired = f"<html><body>{repaired}</body></html>"
+    return repaired
