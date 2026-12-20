@@ -1,8 +1,20 @@
+import re
 import shutil
 from pathlib import Path
 from uuid import UUID
 from app.core.config import settings
 from app.storage.base import StorageBackend
+
+
+def _sanitize_storage_filename(filename: str, default: str = "original.epub") -> str:
+    raw = Path(filename).name
+    stem = Path(raw).stem
+    suffix = Path(raw).suffix.lower() or ".epub"
+    clean_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
+    clean_suffix = re.sub(r"[^A-Za-z0-9.]+", "", suffix) or ".epub"
+    if not clean_stem:
+        clean_stem = Path(default).stem
+    return f"{clean_stem[:120]}{clean_suffix}"
 
 
 class LocalStorageBackend(StorageBackend):
@@ -41,7 +53,7 @@ class LocalStorageBackend(StorageBackend):
         else:
             target_dir = self.originals_dir / str(project_id)
             target_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = Path(filename).name
+            safe_name = _sanitize_storage_filename(filename)
             target_file = target_dir / safe_name
             rel_key = f"originals/{project_id}/{safe_name}"
 
