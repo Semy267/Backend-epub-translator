@@ -10,7 +10,6 @@ if settings.REDIS_URL.startswith("rediss://"):
 celery_app = Celery(
     "epub_translator",
     broker=settings.REDIS_URL,
-    backend=settings.REDIS_URL,
     include=[
         "app.workers.translation_task",
         "app.workers.notification_worker",
@@ -26,6 +25,10 @@ celery_app.conf.update(
     enable_utc=True,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
+    task_ignore_result=True,
+    worker_enable_remote_control=False,
+    worker_send_task_events=False,
+    broker_connection_retry_on_startup=True,
     task_time_limit=7200,  # 2 hours max for long book translation
     **extra_conf,
 )

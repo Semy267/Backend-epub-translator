@@ -26,25 +26,13 @@ def get_real_client_ip(request: Request) -> str:
 
 def create_limiter() -> Limiter:
     """
-    Creates a SlowAPI Limiter configured with Redis if accessible,
-    falling back to memory storage.
+    Creates a SlowAPI Limiter using in-memory storage so HTTP rate limiting
+    does not consume external Redis command quotas.
     """
-    storage_uri = "memory://"
-    if getattr(settings, "REDIS_URL", None):
-        try:
-            import redis
-            r = redis.from_url(settings.REDIS_URL, socket_timeout=1)
-            r.ping()
-            storage_uri = settings.REDIS_URL
-            logger.info("SlowAPI rate limiter connected to Redis: %s", settings.REDIS_URL)
-        except Exception as exc:
-            logger.info("Redis not reachable (%s), SlowAPI falling back to memory storage.", exc)
-            storage_uri = "memory://"
-
     return Limiter(
         key_func=get_real_client_ip,
         default_limits=["120/minute"],
-        storage_uri=storage_uri,
+        storage_uri="memory://",
     )
 
 

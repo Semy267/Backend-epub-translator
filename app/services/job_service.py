@@ -1,3 +1,5 @@
+import logging
+import threading
 import uuid
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +16,20 @@ from app.schemas.run import (
 from app.workers.translation_task import translate_book_task
 from app.core.celery_app import celery_app
 
+logger = logging.getLogger(__name__)
+
+
+def _run_translation_in_thread(job_id: uuid.UUID, run_id: uuid.UUID | None) -> None:
+    """In-process fallback when Redis/Celery broker is unavailable or over quota."""
+    from app.core.database_sync import SyncSessionLocal
+    from app.providers.factory import get_provider
+    from app.services.translation_service import TranslationService
+
+    provider = get_provider()
+    service = TranslationService(provider=provider)
+    with SyncSessionLocal() as db:
+        service.run_translation(job_id=job_id, run_id=run_id, db=db)
+
 
 
 class JobService:
@@ -23,6 +39,32 @@ class JobService:
         self.job_repo = JobRepository(db)
         self.run_repo = RunRepository(db)
         self.chapter_repo = ChapterRepository(db)
+
+    async def _dispatch_translation(self, job, run, project, refresh_target) -> None:
+        try:
+            task = translate_book_task.delay(str(job.id), str(run.id))
+            job.celery_task_id = task.id
+            await self.db.commit()
+            await self.db.refresh(refresh_target)
+        except Exception as exc:
+            logger.warning(
+                "Celery/Redis dispatch failed (%s); falling back to in-process background thread for job %s",
+                exc,
+                job.id,
+            )
+            try:
+                t = threading.Thread(
+                    target=_run_translation_in_thread,
+                    args=(job.id, run.id),
+                    daemon=True,
+                )
+                t.start()
+                await self.db.refresh(refresh_target)
+            except Exception as thread_exc:
+                await self.job_repo.update_status(job, "FAILED", error_message=f"Task dispatch failed: {thread_exc}")
+                await self.run_repo.update_status(run, "FAILED")
+                await self.project_repo.update(project, {"status": "FAILED"})
+                await self.db.commit()
 
     async def enqueue_translation(self, project_id: uuid.UUID, force: bool = False, user_id: uuid.UUID | None = None) -> JobResponse:
         project = await self.project_repo.get_by_id(project_id, user_id=user_id)
@@ -65,19 +107,7 @@ class JobService:
         await self.db.commit()
         await self.db.refresh(job)
 
-        # Trigger Celery async task
-        try:
-            task = translate_book_task.delay(str(job.id), str(run.id))
-            job.celery_task_id = task.id
-            await self.db.commit()
-            await self.db.refresh(job)
-        except Exception as e:
-            # If celery dispatch fails, mark job and run as FAILED
-            await self.job_repo.update_status(job, "FAILED", error_message=f"Task dispatch failed: {str(e)}")
-            await self.run_repo.update_status(run, "FAILED")
-            await self.project_repo.update(project, {"status": "FAILED"})
-            await self.db.commit()
-
+        await self._dispatch_translation(job, run, project, job)
         return JobResponse.model_validate(job)
 
 
@@ -89,7 +119,10 @@ class JobService:
         if job.status in ["QUEUED", "TRANSLATING", "CANCEL_REQUESTED"]:
             # Revoke the Celery task so it stops writing progress back to DB
             if job.celery_task_id:
-                celery_app.control.revoke(str(job.celery_task_id), terminate=True, signal="SIGKILL")
+                try:
+                    celery_app.control.revoke(str(job.celery_task_id), terminate=True, signal="SIGKILL")
+                except Exception:
+                    pass
             await self.job_repo.update_status(job, "FAILED", error_message="Retried by user")
             await self.db.commit()
 
@@ -191,17 +224,7 @@ class JobService:
         await self.db.refresh(run)
         await self.db.refresh(job)
 
-        try:
-            task = translate_book_task.delay(str(job.id), str(run.id))
-            job.celery_task_id = task.id
-            await self.db.commit()
-            await self.db.refresh(run)
-        except Exception as e:
-            await self.job_repo.update_status(job, "FAILED", error_message=f"Task dispatch failed: {str(e)}")
-            await self.run_repo.update_status(run, "FAILED")
-            await self.project_repo.update(project, {"status": "FAILED"})
-            await self.db.commit()
-
+        await self._dispatch_translation(job, run, project, run)
         return TranslationRunResponse.model_validate(run)
 
     async def enqueue_retry_failed(
@@ -257,17 +280,7 @@ class JobService:
         await self.db.refresh(run)
         await self.db.refresh(job)
 
-        try:
-            task = translate_book_task.delay(str(job.id), str(run.id))
-            job.celery_task_id = task.id
-            await self.db.commit()
-            await self.db.refresh(run)
-        except Exception as e:
-            await self.job_repo.update_status(job, "FAILED", error_message=f"Task dispatch failed: {str(e)}")
-            await self.run_repo.update_status(run, "FAILED")
-            await self.project_repo.update(project, {"status": "FAILED"})
-            await self.db.commit()
-
+        await self._dispatch_translation(job, run, project, run)
         return TranslationRunResponse.model_validate(run)
 
     async def enqueue_resume(
@@ -311,17 +324,7 @@ class JobService:
         await self.db.refresh(run)
         await self.db.refresh(job)
 
-        try:
-            task = translate_book_task.delay(str(job.id), str(run.id))
-            job.celery_task_id = task.id
-            await self.db.commit()
-            await self.db.refresh(run)
-        except Exception as e:
-            await self.job_repo.update_status(job, "FAILED", error_message=f"Task dispatch failed: {str(e)}")
-            await self.run_repo.update_status(run, "FAILED")
-            await self.project_repo.update(project, {"status": "FAILED"})
-            await self.db.commit()
-
+        await self._dispatch_translation(job, run, project, run)
         return TranslationRunResponse.model_validate(run)
 
     async def get_project_runs(

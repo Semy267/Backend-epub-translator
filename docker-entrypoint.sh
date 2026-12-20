@@ -10,7 +10,7 @@ fi
 # Auto-start Celery worker in background for single-service deployments (default: true)
 if [ "$RUN_CELERY" != "false" ]; then
     echo "[INFO] Starting Celery Worker in background..."
-    celery -A app.core.celery_app worker --loglevel=info --pool=solo &
+    celery -A app.core.celery_app worker --loglevel=info --pool=solo --without-gossip --without-mingle --without-heartbeat &
 fi
 
 # Execute the main container command
