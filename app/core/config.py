@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     SUPABASE_STORAGE_BUCKET: str = "epub-translator"
     MAX_FILE_SIZE_MB: int = 100
 
-    TRANSLATION_CONCURRENCY: int = 2
+    TRANSLATION_CONCURRENCY: int = 1
     TRANSLATION_MAX_RETRIES: int = 5
     TRANSLATION_MAX_GROUP_TOKENS: int = 2000
     TRANSLATION_TEMPERATURE: float = 0.3
