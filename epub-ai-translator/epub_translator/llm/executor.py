@@ -1,9 +1,10 @@
 from collections.abc import Callable
 from io import StringIO
 from logging import Logger
-from time import sleep
+from time import monotonic, sleep
+import threading
 
-from openai import OpenAI, omit
+from openai import OpenAI, RateLimitError, omit
 from openai.types.chat import ChatCompletionMessageParam
 
 from .error import is_retry_error
@@ -23,11 +24,15 @@ class LLMExecutor:
         create_logger: Callable[[], Logger | None],
         statistics: Statistics,
         extra_body: dict[str, object] | None = None,
+        min_request_interval_seconds: float = 0.0,
     ) -> None:
         self._model_name: str = model
         self._timeout: float | None = timeout
         self._retry_times: int = retry_times
         self._retry_interval_seconds: float = retry_interval_seconds
+        self._min_request_interval_seconds: float = max(0.0, min_request_interval_seconds)
+        self._pace_lock = threading.Lock()
+        self._last_request_at: float = 0.0
         self._create_logger: Callable[[], Logger | None] = create_logger
         self._statistics = statistics
         self._extra_body: dict[str, object] | None = extra_body
@@ -35,6 +40,7 @@ class LLMExecutor:
             api_key=api_key,
             base_url=url,
             timeout=timeout,
+            max_retries=0,
         )
 
     def request(
@@ -65,6 +71,13 @@ class LLMExecutor:
         try:
             for i in range(self._retry_times + 1):
                 try:
+                    if self._min_request_interval_seconds > 0.0:
+                        with self._pace_lock:
+                            elapsed = monotonic() - self._last_request_at
+                            if self._last_request_at > 0.0 and elapsed < self._min_request_interval_seconds:
+                                sleep(self._min_request_interval_seconds - elapsed)
+                            self._last_request_at = monotonic()
+
                     response = self._invoke_model(
                         input_messages=messages,
                         temperature=temperature,
@@ -81,7 +94,10 @@ class LLMExecutor:
                     if logger is not None:
                         logger.warning(f"request failed with connection error, retrying... ({i + 1} times)")
                     if self._retry_interval_seconds > 0.0 and i < self._retry_times:
-                        sleep(self._retry_interval_seconds)
+                        wait_seconds = self._retry_interval_seconds
+                        if isinstance(err, RateLimitError) or "429" in str(err):
+                            wait_seconds = min(60.0, self._retry_interval_seconds * (2 ** i))
+                        sleep(wait_seconds)
                     continue
 
                 did_success = True

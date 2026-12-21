@@ -37,6 +37,7 @@ class LLM:
         cache_path: PathLike | str | None = None,
         log_dir_path: PathLike | str | None = None,
         extra_body: dict[str, object] | None = None,
+        min_request_interval_seconds: float = 0.0,
     ) -> None:
         prompts_path = Path(str(files("epub_translator"))) / "data"
         self._templates: dict[str, Template] = {}
@@ -57,6 +58,7 @@ class LLM:
             create_logger=self._create_logger,
             statistics=self._statistics,
             extra_body=extra_body,
+            min_request_interval_seconds=min_request_interval_seconds,
         )
 
     @property
