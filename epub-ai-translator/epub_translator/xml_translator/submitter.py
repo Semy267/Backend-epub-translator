@@ -14,6 +14,31 @@ class SubmitKind(Enum):
     APPEND_BLOCK = auto()
 
 
+def _upsert_inline_style(element: Element, updates: dict[str, str]) -> None:
+    props: dict[str, str] = {}
+    order: list[str] = []
+    style_str = element.get("style")
+    if style_str:
+        for part in style_str.split(";"):
+            part = part.strip()
+            if ":" in part:
+                k, v = part.split(":", 1)
+                k_l = k.strip().lower()
+                if k_l not in props:
+                    order.append(k_l)
+                props[k_l] = v.strip()
+    for k, v in updates.items():
+        k_l = k.lower()
+        if k_l not in props:
+            order.append(k_l)
+        props[k_l] = v
+    element.set("style", "; ".join(f"{k}: {props[k]}" for k in order) + ";")
+
+
+def _local_tag_name(tag: str) -> str:
+    return tag.split("}", 1)[-1].lower()
+
+
 def submit(element: Element, action: SubmitKind, mappings: list[InlineSegmentMapping]) -> Element:
     submitter = _Submitter(
         element=element,
@@ -89,6 +114,19 @@ class _Submitter:
             # 在 APPEND_BLOCK 模式下，如果是 inline tag，则在文本前面加空格
             if self._action == SubmitKind.APPEND_BLOCK and is_inline_element(combined) and combined.text:
                 combined.text = " " + combined.text
+            if (
+                self._action == SubmitKind.APPEND_BLOCK
+                and _local_tag_name(node.raw_element.tag) == "p"
+                and _local_tag_name(combined.tag) == "p"
+            ):
+                _upsert_inline_style(
+                    node.raw_element,
+                    {"font-weight": "600", "margin-top": "0pt", "margin-bottom": "4pt"},
+                )
+                _upsert_inline_style(
+                    combined,
+                    {"font-weight": "400", "margin-top": "0pt", "margin-bottom": "18pt"},
+                )
             parent.insert(index + 1, combined)
             index += 1
 
