@@ -670,6 +670,11 @@ class TranslationService:
 
         try:
             submit_kind = SubmitKind[submit_kind_str] if submit_kind_str in SubmitKind.__members__ else SubmitKind.REPLACE
+            effective_concurrency = (
+                1
+                if active_provider.__class__.__name__ == "QwenNvidiaProvider"
+                else settings.TRANSLATION_CONCURRENCY
+            )
 
             epub_translator.translate(
                 source_path=source_path,
@@ -680,7 +685,7 @@ class TranslationService:
                 user_prompt=user_prompt,
                 max_retries=settings.TRANSLATION_MAX_RETRIES,
                 max_group_tokens=settings.TRANSLATION_MAX_GROUP_TOKENS,
-                concurrency=settings.TRANSLATION_CONCURRENCY,
+                concurrency=effective_concurrency,
                 on_progress=on_progress,
                 tm_lookup=tm_lookup,
                 on_chunk_complete=on_chunk_complete,

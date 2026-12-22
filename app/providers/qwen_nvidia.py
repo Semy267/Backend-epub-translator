@@ -16,7 +16,7 @@ class QwenNvidiaProvider(TranslationProvider):
             temperature=settings.TRANSLATION_TEMPERATURE,
             cache_path=cache_path,
             retry_times=settings.TRANSLATION_MAX_RETRIES,
-            retry_interval_seconds=12.0,
-            min_request_interval_seconds=2.0,
+            retry_interval_seconds=15.0,
+            min_request_interval_seconds=4.5,
             timeout=300.0,  # 5 min per request; prevents hung API calls blocking the worker forever
         )
