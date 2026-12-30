@@ -216,6 +216,7 @@ def _generate_tasks_from_book(
             )
         body_element = find_first(xml.element, "body")
         if body_element is not None:
+            _split_br_paragraphs(body_element)
             yield TranslationTask(
                 element=body_element,
                 action=submit,
@@ -225,6 +226,55 @@ def _generate_tasks_from_book(
                 ),
             )
 
+
+
+def _split_br_paragraphs(container: Element) -> None:
+    """Split <p> blocks that use <br/> as line/paragraph separators into individual <p> elements."""
+    from xml.etree.ElementTree import Element
+
+    def local_name(tag: str) -> str:
+        return tag.split("}", 1)[-1].lower()
+
+    for parent in list(container.iter()):
+        tag = local_name(parent.tag)
+        if tag not in ("body", "div", "section", "article", "blockquote"):
+            continue
+        new_children: list[Element] = []
+        changed = False
+        for child in list(parent):
+            if (
+                local_name(child.tag) == "p"
+                and len(child) > 0
+                and all(local_name(grand.tag) == "br" for grand in child)
+            ):
+                segments: list[str] = []
+                current: list[str] = []
+                if child.text:
+                    current.append(child.text)
+                for br in child:
+                    line = "".join(current).strip()
+                    if line:
+                        segments.append(line)
+                    current = []
+                    if br.tail:
+                        current.append(br.tail)
+                last_line = "".join(current).strip()
+                if last_line:
+                    segments.append(last_line)
+
+                if len(segments) >= 2:
+                    changed = True
+                    base_attrib = {k: v for k, v in child.attrib.items() if k != "id"}
+                    for idx, seg in enumerate(segments):
+                        p_el = Element(child.tag, dict(child.attrib if idx == 0 else base_attrib))
+                        p_el.text = seg
+                        if idx == len(segments) - 1:
+                            p_el.tail = child.tail
+                        new_children.append(p_el)
+                    continue
+            new_children.append(child)
+        if changed:
+            parent[:] = new_children
 
 
 def _get_version() -> str:

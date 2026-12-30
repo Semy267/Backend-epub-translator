@@ -39,6 +39,10 @@ def _local_tag_name(tag: str) -> str:
     return tag.split("}", 1)[-1].lower()
 
 
+def _has_br(element: Element) -> bool:
+    return any(_local_tag_name(c.tag) == "br" for c in element.iter())
+
+
 def submit(element: Element, action: SubmitKind, mappings: list[InlineSegmentMapping]) -> Element:
     submitter = _Submitter(
         element=element,
@@ -119,14 +123,24 @@ class _Submitter:
                 and _local_tag_name(node.raw_element.tag) == "p"
                 and _local_tag_name(combined.tag) == "p"
             ):
-                _upsert_inline_style(
-                    node.raw_element,
-                    {"font-weight": "600", "margin-top": "0pt", "margin-bottom": "4pt"},
-                )
-                _upsert_inline_style(
-                    combined,
-                    {"font-weight": "400", "margin-top": "0pt", "margin-bottom": "18pt"},
-                )
+                if _has_br(node.raw_element):
+                    _upsert_inline_style(
+                        node.raw_element,
+                        {"margin-top": "0pt", "margin-bottom": "10pt"},
+                    )
+                    _upsert_inline_style(
+                        combined,
+                        {"margin-top": "0pt", "margin-bottom": "22pt"},
+                    )
+                else:
+                    _upsert_inline_style(
+                        node.raw_element,
+                        {"font-weight": "600", "margin-top": "0pt", "margin-bottom": "4pt"},
+                    )
+                    _upsert_inline_style(
+                        combined,
+                        {"font-weight": "400", "margin-top": "0pt", "margin-bottom": "18pt"},
+                    )
             parent.insert(index + 1, combined)
             index += 1
 
