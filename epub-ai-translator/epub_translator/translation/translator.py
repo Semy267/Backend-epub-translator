@@ -4,6 +4,7 @@ from enum import Enum, auto
 from importlib.metadata import version as get_package_version
 from os import PathLike
 from pathlib import Path
+from xml.etree.ElementTree import Element
 
 from ..epub import (
     MetadataContext,
@@ -230,7 +231,6 @@ def _generate_tasks_from_book(
 
 def _split_br_paragraphs(container: Element) -> None:
     """Split <p> blocks that use <br/> as line/paragraph separators into individual <p> elements."""
-    from xml.etree.ElementTree import Element
 
     def local_name(tag: str) -> str:
         return tag.split("}", 1)[-1].lower()
